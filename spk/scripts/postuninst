@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs as the package user after the package is removed.
+#
+# The state directory is left alone on purpose: it holds the encryption key and
+# the settings, so a reinstall picks them up again. Nothing here touches the
+# backup archives, which live in the user's own shared folder.
+
+rm -f "/var/packages/GitHubBackup/var/app.pid" 2>/dev/null || true
+
+exit 0

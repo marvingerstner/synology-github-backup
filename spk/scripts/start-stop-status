@@ -1,0 +1,113 @@
+#!/bin/sh
+# Service control for the Synology package "GitHub Backup".
+# DSM calls this with start, stop, status or log.
+
+PKG_NAME="GitHubBackup"
+PKG_DIR="/var/packages/${PKG_NAME}"
+TARGET="${PKG_DIR}/target"
+VAR_DIR="${PKG_DIR}/var"
+BIN_DIR="${TARGET}/bin"
+PID_FILE="${VAR_DIR}/app.pid"
+LOG_FILE="${VAR_DIR}/app.log"
+PORT=8477
+
+# The package ships one binary per CPU family and picks the right one here.
+# This is what lets a single "noarch" SPK install on any DiskStation.
+select_binary() {
+    case "$(uname -m)" in
+        x86_64|amd64)          echo "${BIN_DIR}/githubbackup-amd64" ;;
+        aarch64|arm64|armv8*)  echo "${BIN_DIR}/githubbackup-arm64" ;;
+        armv7*|armhf|arm)      echo "${BIN_DIR}/githubbackup-arm" ;;
+        *)                     echo "" ;;
+    esac
+}
+
+running() {
+    [ -f "${PID_FILE}" ] || return 1
+    pid=$(cat "${PID_FILE}" 2>/dev/null)
+    [ -n "${pid}" ] || return 1
+    kill -0 "${pid}" 2>/dev/null
+}
+
+start_daemon() {
+    if running; then
+        return 0
+    fi
+
+    binary=$(select_binary)
+    if [ -z "${binary}" ] || [ ! -x "${binary}" ]; then
+        echo "GitHub Backup: no binary for CPU architecture $(uname -m)" >&2
+        return 1
+    fi
+
+    mkdir -p "${VAR_DIR}" || return 1
+
+    "${binary}" --var-dir "${VAR_DIR}" --port "${PORT}" >> "${LOG_FILE}" 2>&1 &
+    echo $! > "${PID_FILE}"
+
+    # Confirm it survived startup rather than reporting success on a process
+    # that exited immediately on a bad configuration or a busy port.
+    i=0
+    while [ ${i} -lt 20 ]; do
+        if running; then
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 0.25
+    done
+
+    echo "GitHub Backup: the service exited during startup, see ${LOG_FILE}" >&2
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+stop_daemon() {
+    if ! running; then
+        rm -f "${PID_FILE}"
+        return 0
+    fi
+
+    pid=$(cat "${PID_FILE}")
+    kill -TERM "${pid}" 2>/dev/null
+
+    # Give an in-flight backup a moment to unwind and clean up its temporary
+    # clone before resorting to SIGKILL.
+    i=0
+    while [ ${i} -lt 60 ]; do
+        if ! kill -0 "${pid}" 2>/dev/null; then
+            rm -f "${PID_FILE}"
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 0.5
+    done
+
+    kill -KILL "${pid}" 2>/dev/null
+    rm -f "${PID_FILE}"
+    return 0
+}
+
+case "$1" in
+    start)
+        start_daemon
+        exit $?
+        ;;
+    stop)
+        stop_daemon
+        exit $?
+        ;;
+    status)
+        if running; then
+            exit 0      # running
+        fi
+        exit 3          # stopped
+        ;;
+    log)
+        echo "${LOG_FILE}"
+        exit 0
+        ;;
+    *)
+        echo "usage: $0 {start|stop|status|log}" >&2
+        exit 1
+        ;;
+esac

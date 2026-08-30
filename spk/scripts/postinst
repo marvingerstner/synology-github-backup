@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs as the unprivileged package user after the files are extracted.
+#
+# No root is needed here: DSM creates /var/packages/<pkg>/var already owned by
+# this user, and anything written below runs as that same user. Asking for root
+# would make Package Center refuse to install an unsigned package.
+
+VAR_DIR="/var/packages/GitHubBackup/var"
+
+mkdir -p "${VAR_DIR}" 2>/dev/null || true
+chmod 750 "${VAR_DIR}" 2>/dev/null || true
+
+# Put back the settings preupgrade set aside.
+if [ -n "${SYNOPKG_TEMP_UPGRADE_FOLDER}" ] && [ -d "${SYNOPKG_TEMP_UPGRADE_FOLDER}" ]; then
+    for file in config.json state.json .key; do
+        if [ -f "${SYNOPKG_TEMP_UPGRADE_FOLDER}/${file}" ]; then
+            cp -p "${SYNOPKG_TEMP_UPGRADE_FOLDER}/${file}" "${VAR_DIR}/${file}" 2>/dev/null || true
+        fi
+    done
+    # The key and the settings hold the GitHub token; keep them owner-only.
+    chmod 600 "${VAR_DIR}/.key" 2>/dev/null || true
+    chmod 600 "${VAR_DIR}/config.json" 2>/dev/null || true
+fi
+
+exit 0

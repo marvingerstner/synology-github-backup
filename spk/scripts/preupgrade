@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs as the package user before the old version is removed. Whatever lands in
+# SYNOPKG_TEMP_UPGRADE_FOLDER is handed back to postinst afterwards.
+
+VAR_DIR="/var/packages/GitHubBackup/var"
+
+[ -n "${SYNOPKG_TEMP_UPGRADE_FOLDER}" ] || exit 0
+mkdir -p "${SYNOPKG_TEMP_UPGRADE_FOLDER}" 2>/dev/null || true
+
+for file in config.json state.json .key; do
+    if [ -f "${VAR_DIR}/${file}" ]; then
+        cp -p "${VAR_DIR}/${file}" "${SYNOPKG_TEMP_UPGRADE_FOLDER}/${file}" 2>/dev/null || true
+    fi
+done
+
+exit 0

@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>GitHub Backup</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="boot" class="centered"><p class="muted" data-i18n="common.loading"></p></div>
+
+<!-- First run: choose a password ------------------------------------- -->
+<div id="screen-setup" class="centered" hidden>
+  <form class="card gate" id="form-setup" autocomplete="off">
+    <div class="gate-mark" aria-hidden="true"></div>
+    <h1 data-i18n="setup.heading"></h1>
+    <p class="muted" data-i18n="setup.intro"></p>
+    <label data-i18n="setup.language" for="setup-language"></label>
+    <select id="setup-language">
+      <option value="de">Deutsch</option>
+      <option value="en">English</option>
+    </select>
+    <label data-i18n="setup.password" for="setup-password"></label>
+    <input type="password" id="setup-password" autocomplete="new-password" required>
+    <label data-i18n="setup.repeat" for="setup-repeat"></label>
+    <input type="password" id="setup-repeat" autocomplete="new-password" required>
+    <p class="field-error" id="setup-error" hidden></p>
+    <button type="submit" class="primary" data-i18n="setup.submit"></button>
+  </form>
+</div>
+
+<!-- Sign in ---------------------------------------------------------- -->
+<div id="screen-login" class="centered" hidden>
+  <form class="card gate" id="form-login" autocomplete="off">
+    <div class="gate-mark" aria-hidden="true"></div>
+    <h1 data-i18n="login.heading"></h1>
+    <label data-i18n="login.password" for="login-password"></label>
+    <input type="password" id="login-password" autocomplete="current-password" required>
+    <p class="field-error" id="login-error" hidden></p>
+    <button type="submit" class="primary" data-i18n="login.submit"></button>
+  </form>
+</div>
+
+<!-- Application ------------------------------------------------------ -->
+<div id="screen-app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>
+        <strong data-i18n="app.title"></strong>
+        <small class="muted" data-i18n="app.subtitle"></small>
+      </span>
+    </div>
+    <div class="topbar-actions">
+      <select id="language-switch" aria-label="Language">
+        <option value="de">Deutsch</option>
+        <option value="en">English</option>
+      </select>
+      <button type="button" id="btn-logout" data-i18n="nav.logout"></button>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" class="tab active" data-view="overview" data-i18n="nav.overview"></button>
+    <button role="tab" class="tab" data-view="repos" data-i18n="nav.repos"></button>
+    <button role="tab" class="tab" data-view="settings" data-i18n="nav.settings"></button>
+    <button role="tab" class="tab" data-view="log" data-i18n="nav.log"></button>
+  </nav>
+
+  <main>
+    <!-- Overview ---------------------------------------------------- -->
+    <section id="view-overview" class="view">
+      <div id="setup-hint" class="card notice warn" hidden>
+        <p data-i18n="overview.notConfigured"></p>
+      </div>
+
+      <div class="card">
+        <div class="run-header">
+          <div>
+            <h2 id="run-state" data-i18n="overview.idle"></h2>
+            <p class="muted" id="run-detail"></p>
+          </div>
+          <div class="run-actions">
+            <button type="button" id="btn-run" class="primary" data-i18n="overview.runNow"></button>
+            <button type="button" id="btn-cancel" data-i18n="overview.cancel" hidden></button>
+          </div>
+        </div>
+        <div class="progress" id="progress" hidden><div class="progress-bar" id="progress-bar"></div></div>
+      </div>
+
+      <div class="stat-grid">
+        <div class="card stat"><span class="muted" data-i18n="overview.nextRun"></span><strong id="stat-next">-</strong></div>
+        <div class="card stat"><span class="muted" data-i18n="overview.lastRun"></span><strong id="stat-last">-</strong></div>
+        <div class="card stat"><span class="muted" data-i18n="overview.selected"></span><strong id="stat-selected">-</strong></div>
+        <div class="card stat"><span class="muted" data-i18n="overview.stored"></span><strong id="stat-stored">-</strong></div>
+        <div class="card stat"><span class="muted" data-i18n="overview.retention"></span><strong id="stat-retention">-</strong></div>
+        <div class="card stat"><span class="muted" data-i18n="overview.method"></span><strong id="stat-method">-</strong></div>
+      </div>
+
+      <div class="card" id="last-result-card" hidden>
+        <h3 data-i18n="overview.lastRun"></h3>
+        <p id="last-result-summary" class="muted"></p>
+        <div class="table-scroll"><table id="last-result-table"></table></div>
+      </div>
+    </section>
+
+    <!-- Repositories ------------------------------------------------- -->
+    <section id="view-repos" class="view" hidden>
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h2 data-i18n="repos.heading"></h2>
+            <p class="muted" id="repos-account" data-i18n="repos.intro"></p>
+          </div>
+          <button type="button" id="btn-repos-reload" data-i18n="repos.reload"></button>
+        </div>
+
+        <div class="toolbar">
+          <input type="search" id="repos-search" data-i18n-placeholder="repos.search">
+          <button type="button" id="btn-select-all" data-i18n="repos.selectAll"></button>
+          <button type="button" id="btn-select-none" data-i18n="repos.selectNone"></button>
+          <span class="muted grow-right" id="repos-count"></span>
+          <button type="button" class="primary" id="btn-repos-save" data-i18n="repos.save"></button>
+        </div>
+
+        <p class="notice warn" id="repos-missing" hidden></p>
+        <div id="repos-list" class="repo-list"></div>
+      </div>
+    </section>
+
+    <!-- Settings ----------------------------------------------------- -->
+    <section id="view-settings" class="view" hidden>
+      <form id="form-settings" autocomplete="off">
+        <div class="card">
+          <h2 data-i18n="settings.githubHeading"></h2>
+          <label for="cfg-token" data-i18n="settings.token"></label>
+          <input type="password" id="cfg-token" autocomplete="off">
+          <p class="hint" id="token-hint" data-i18n="settings.tokenHelp"></p>
+        </div>
+
+        <div class="card">
+          <h2 data-i18n="settings.backupHeading"></h2>
+          <label for="cfg-directory" data-i18n="settings.directory"></label>
+          <div class="inline">
+            <input type="text" id="cfg-directory" placeholder="/volume1/Backup/GitHub">
+            <button type="button" id="btn-check-dir" data-i18n="settings.check"></button>
+          </div>
+          <p class="hint" data-i18n="settings.directoryHelp"></p>
+          <p class="notice" id="dir-result" hidden></p>
+
+          <label for="cfg-retention" data-i18n="settings.retention"></label>
+          <input type="number" id="cfg-retention" min="1" max="3650" step="1">
+          <p class="hint" data-i18n="settings.retentionHelp"></p>
+        </div>
+
+        <div class="card">
+          <h2 data-i18n="settings.scheduleHeading"></h2>
+          <label class="checkbox"><input type="checkbox" id="cfg-schedule-on"><span data-i18n="settings.scheduleOn"></span></label>
+          <label for="cfg-time" data-i18n="settings.time"></label>
+          <input type="time" id="cfg-time" step="60">
+          <p class="hint" data-i18n="settings.timeHelp"></p>
+
+          <label for="cfg-timezone" data-i18n="settings.timezone"></label>
+          <input type="text" id="cfg-timezone" list="timezone-suggestions" placeholder="Europe/Berlin">
+          <datalist id="timezone-suggestions">
+            <option value="Europe/Berlin"></option>
+            <option value="Europe/Vienna"></option>
+            <option value="Europe/Zurich"></option>
+            <option value="Europe/London"></option>
+            <option value="UTC"></option>
+          </datalist>
+          <p class="hint" data-i18n="settings.timezoneHelp"></p>
+        </div>
+
+        <div class="card">
+          <h2 data-i18n="settings.mailHeading"></h2>
+          <label for="cfg-mail-mode" data-i18n="settings.mailMode"></label>
+          <select id="cfg-mail-mode">
+            <option value="always" data-i18n="settings.mailAlways"></option>
+            <option value="on_error" data-i18n="settings.mailOnError"></option>
+            <option value="never" data-i18n="settings.mailNever"></option>
+          </select>
+
+          <div class="grid-2">
+            <div>
+              <label for="cfg-smtp-host" data-i18n="settings.smtpHost"></label>
+              <input type="text" id="cfg-smtp-host" placeholder="smtp.example.com">
+            </div>
+            <div>
+              <label for="cfg-smtp-port" data-i18n="settings.smtpPort"></label>
+              <input type="number" id="cfg-smtp-port" min="1" max="65535">
+            </div>
+          </div>
+
+          <label for="cfg-smtp-tls" data-i18n="settings.smtpTls"></label>
+          <select id="cfg-smtp-tls">
+            <option value="starttls" data-i18n="settings.tlsStarttls"></option>
+            <option value="tls" data-i18n="settings.tlsImplicit"></option>
+            <option value="none" data-i18n="settings.tlsNone"></option>
+          </select>
+
+          <div class="grid-2">
+            <div>
+              <label for="cfg-smtp-user" data-i18n="settings.smtpUser"></label>
+              <input type="text" id="cfg-smtp-user" autocomplete="off">
+            </div>
+            <div>
+              <label for="cfg-smtp-password" data-i18n="settings.smtpPassword"></label>
+              <input type="password" id="cfg-smtp-password" autocomplete="new-password">
+              <p class="hint" id="smtp-password-hint" hidden></p>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <label for="cfg-smtp-from" data-i18n="settings.smtpFrom"></label>
+              <input type="text" id="cfg-smtp-from" placeholder="nas@example.com">
+            </div>
+            <div>
+              <label for="cfg-smtp-to" data-i18n="settings.smtpTo"></label>
+              <input type="text" id="cfg-smtp-to" placeholder="you@example.com">
+              <p class="hint" data-i18n="settings.smtpToHelp"></p>
+            </div>
+          </div>
+
+          <button type="button" id="btn-test-mail" data-i18n="settings.testMail"></button>
+          <p class="notice" id="mail-result" hidden></p>
+        </div>
+
+        <div class="sticky-actions">
+          <button type="submit" class="primary" data-i18n="settings.save"></button>
+        </div>
+      </form>
+
+      <form class="card" id="form-password" autocomplete="off">
+        <h2 data-i18n="settings.passwordHeading"></h2>
+        <div class="grid-2">
+          <div>
+            <label for="pw-current" data-i18n="settings.currentPassword"></label>
+            <input type="password" id="pw-current" autocomplete="current-password">
+          </div>
+          <div>
+            <label for="pw-new" data-i18n="settings.newPassword"></label>
+            <input type="password" id="pw-new" autocomplete="new-password">
+          </div>
+        </div>
+        <button type="submit" data-i18n="settings.changePassword"></button>
+      </form>
+    </section>
+
+    <!-- Log ---------------------------------------------------------- -->
+    <section id="view-log" class="view" hidden>
+      <div class="card">
+        <div class="row-between">
+          <h2 data-i18n="log.heading"></h2>
+          <span class="toolbar">
+            <button type="button" id="btn-log-refresh" data-i18n="log.refresh"></button>
+            <a class="button" id="link-log-download" href="api/log/download" data-i18n="log.download"></a>
+          </span>
+        </div>
+        <pre id="log-output" class="log"></pre>
+      </div>
+
+      <div class="card">
+        <h2 data-i18n="log.history"></h2>
+        <div id="history-list"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast" hidden><span id="toast-text"></span></div>
+
+<script src="app.js"></script>
+</body>
+</html>

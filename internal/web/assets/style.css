@@ -1,0 +1,383 @@
+/* GitHub Backup - interface styling.
+   Light and dark are both defined on :root so the page follows the DSM theme
+   the user is actually running. */
+
+:root {
+  --bg: #f2f4f7;
+  --surface: #ffffff;
+  --surface-2: #f6f8fa;
+  --border: #d5dae1;
+  --text: #1f2328;
+  --muted: #59636e;
+  --accent: #1f6feb;
+  --accent-text: #ffffff;
+  --ok: #1a7f37;
+  --ok-bg: #dafbe1;
+  --warn: #9a6700;
+  --warn-bg: #fff8c5;
+  --error: #cf222e;
+  --error-bg: #ffebe9;
+  --mark: #1f2328;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(31, 35, 40, .08), 0 1px 6px rgba(31, 35, 40, .05);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #1c2128;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --accent: #388bfd;
+    --accent-text: #ffffff;
+    --ok: #3fb950;
+    --ok-bg: #12261e;
+    --warn: #d29922;
+    --warn-bg: #272115;
+    --error: #f85149;
+    --error-bg: #2d1214;
+    --mark: #e6edf3;
+    --shadow: none;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+h1, h2, h3 { margin: 0 0 .4rem; line-height: 1.25; }
+h1 { font-size: 1.4rem; }
+h2 { font-size: 1.05rem; }
+h3 { font-size: .95rem; }
+p { margin: 0 0 .6rem; }
+
+.muted { color: var(--muted); }
+.hint { color: var(--muted); font-size: .82rem; margin: .25rem 0 .9rem; }
+[hidden] { display: none !important; }
+
+/* --- shell ---------------------------------------------------------- */
+
+.centered {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand strong { display: block; font-size: 1rem; }
+.brand small { display: block; font-size: .8rem; }
+
+.brand-mark, .gate-mark {
+  display: block;
+  background: var(--mark);
+  /* The GitHub mark, drawn as a mask so it follows the theme colour. */
+  -webkit-mask: url("icon.svg") no-repeat center / contain;
+  mask: url("icon.svg") no-repeat center / contain;
+}
+.brand-mark { width: 28px; height: 28px; flex: none; }
+.gate-mark { width: 44px; height: 44px; margin: 0 auto .8rem; }
+
+.topbar-actions { display: flex; gap: 8px; align-items: center; }
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 20px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.tab {
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  padding: 10px 14px;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); }
+
+main { max-width: 940px; margin: 0 auto; padding: 20px; }
+
+/* --- cards ---------------------------------------------------------- */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+
+.gate { width: min(400px, 100%); text-align: left; }
+.gate h1 { text-align: center; }
+.gate > p { text-align: center; }
+.gate button { width: 100%; margin-top: 8px; }
+
+.row-between {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.stat { margin: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.stat span { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+.stat strong { font-size: 1.05rem; font-weight: 600; word-break: break-word; }
+
+/* --- forms ---------------------------------------------------------- */
+
+label {
+  display: block;
+  font-weight: 600;
+  font-size: .85rem;
+  margin-bottom: .3rem;
+}
+label.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+  font-size: .9rem;
+  margin: 0 0 1rem;
+  cursor: pointer;
+}
+label.checkbox input { width: auto; margin: 0; }
+
+input, select, textarea {
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: .2rem;
+}
+input:focus, select:focus, button:focus-visible, .tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+input[type="checkbox"] { width: auto; }
+
+.inline { display: flex; gap: 8px; align-items: flex-start; }
+.inline input { flex: 1; }
+.inline button { flex: none; }
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0 16px;
+}
+
+button, .button {
+  appearance: none;
+  display: inline-block;
+  padding: 8px 14px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+button:hover, .button:hover { border-color: var(--muted); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+
+.sticky-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0;
+  background: linear-gradient(to top, var(--bg) 65%, transparent);
+}
+
+.field-error { color: var(--error); font-size: .85rem; margin: .2rem 0 .4rem; }
+
+/* --- notices -------------------------------------------------------- */
+
+.notice {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: .88rem;
+  margin: .4rem 0 .8rem;
+}
+.notice.ok { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.notice.warn { background: var(--warn-bg); border-color: var(--warn); color: var(--warn); }
+.notice.error { background: var(--error-bg); border-color: var(--error); color: var(--error); }
+.notice p:last-child { margin: 0; }
+
+/* --- run panel ------------------------------------------------------ */
+
+.run-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.run-actions { display: flex; gap: 8px; }
+
+.progress {
+  height: 6px;
+  margin-top: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width .4s ease;
+}
+
+/* --- repository list ------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.toolbar input[type="search"] { flex: 1 1 200px; margin: 0; }
+.grow-right { margin-left: auto; }
+
+.repo-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.repo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.repo:last-child { border-bottom: 0; }
+.repo:hover { background: var(--surface-2); }
+.repo input { flex: none; margin: 0; }
+.repo-name { font-weight: 500; word-break: break-all; }
+.repo-meta { margin-left: auto; display: flex; gap: 6px; align-items: center; flex: none; }
+
+.badge {
+  font-size: .72rem;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge.private { border-color: var(--warn); color: var(--warn); }
+
+/* --- tables --------------------------------------------------------- */
+
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 600; font-size: .78rem; text-transform: uppercase; letter-spacing: .03em; }
+td.num, th.num { text-align: right; }
+.state-ok { color: var(--ok); font-weight: 600; }
+.state-fail { color: var(--error); font-weight: 600; }
+.error-row td { color: var(--error); font-size: .82rem; border-bottom: 0; padding-top: 0; }
+
+/* --- log ------------------------------------------------------------ */
+
+.log {
+  margin: 0;
+  padding: 12px;
+  max-height: 55vh;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .8rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.history-entry {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--surface-2);
+}
+.history-entry summary { cursor: pointer; font-weight: 500; }
+.history-entry[data-ok="false"] { border-left: 3px solid var(--error); }
+.history-entry[data-ok="true"] { border-left: 3px solid var(--ok); }
+
+/* --- toast ---------------------------------------------------------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 11px 16px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .18);
+  font-size: .88rem;
+  z-index: 50;
+}
+.toast.ok { border-color: var(--ok); color: var(--ok); }
+.toast.error { border-color: var(--error); color: var(--error); }
+
+@media (max-width: 560px) {
+  main { padding: 14px; }
+  .card { padding: 14px; }
+  .repo-meta { display: none; }
+}

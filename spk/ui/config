@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "SYNO.SDS._ThirdParty.App.GitHubBackup": {
+      "type": "url",
+      "allUsers": false,
+      "grantPrivilege": "local",
+      "title": "GitHub Backup",
+      "desc": "GitHub repository backups",
+      "icon": "images/icon_{0}.png",
+      "protocol": "http",
+      "port": "@PORT@",
+      "url": "/"
+    }
+  }
+}
