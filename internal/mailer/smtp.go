@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -114,39 +115,79 @@ func connect(cfg config.SMTP) (*smtp.Client, error) {
 	return client, nil
 }
 
-// compose builds a multipart/alternative message so plain-text and HTML
-// readers both get something sensible.
+// compose builds the message: a multipart/related envelope holding the
+// alternative bodies and the mark the HTML body shows. Plain-text readers get
+// the text part, HTML readers get the designed version with its picture, and
+// neither needs anything fetched from the network.
 func compose(cfg config.SMTP, recipients []string, subject, plain, html string) ([]byte, error) {
-	var buf strings.Builder
-	mp := multipart.NewWriter(&buf)
-
-	header := textproto.MIMEHeader{}
-	header.Set("From", cfg.From)
-	header.Set("To", strings.Join(recipients, ", "))
-	header.Set("Subject", mime.QEncoding.Encode("utf-8", subject))
-	header.Set("Date", time.Now().Format(time.RFC1123Z))
-	header.Set("MIME-Version", "1.0")
-	header.Set("Content-Type", "multipart/alternative; boundary="+mp.Boundary())
-	header.Set("X-Mailer", "GitHub Backup for Synology")
+	var related strings.Builder
+	rel := multipart.NewWriter(&related)
 
 	var out strings.Builder
-	for _, k := range []string{"From", "To", "Subject", "Date", "MIME-Version", "Content-Type", "X-Mailer"} {
-		fmt.Fprintf(&out, "%s: %s\r\n", k, header.Get(k))
+	header := [][2]string{
+		{"From", cfg.From},
+		{"To", strings.Join(recipients, ", ")},
+		{"Subject", mime.QEncoding.Encode("utf-8", subject)},
+		{"Date", time.Now().Format(time.RFC1123Z)},
+		{"MIME-Version", "1.0"},
+		{"Content-Type", `multipart/related; type="multipart/alternative"; boundary=` + rel.Boundary()},
+		{"X-Mailer", "GitHub Backup for Synology"},
+	}
+	for _, kv := range header {
+		fmt.Fprintf(&out, "%s: %s\r\n", kv[0], kv[1])
 	}
 	out.WriteString("\r\n")
 
-	if err := writePart(mp, "text/plain; charset=utf-8", plain); err != nil {
+	var alternative strings.Builder
+	alt := multipart.NewWriter(&alternative)
+	if err := writePart(alt, "text/plain; charset=utf-8", plain); err != nil {
 		return nil, err
 	}
-	if err := writePart(mp, "text/html; charset=utf-8", html); err != nil {
+	if err := writePart(alt, "text/html; charset=utf-8", html); err != nil {
 		return nil, err
 	}
-	if err := mp.Close(); err != nil {
+	if err := alt.Close(); err != nil {
+		return nil, fmt.Errorf("finalise message bodies: %w", err)
+	}
+
+	bodies := textproto.MIMEHeader{}
+	bodies.Set("Content-Type", "multipart/alternative; boundary="+alt.Boundary())
+	w, err := rel.CreatePart(bodies)
+	if err != nil {
+		return nil, fmt.Errorf("build message body: %w", err)
+	}
+	if _, err := io.WriteString(w, alternative.String()); err != nil {
+		return nil, fmt.Errorf("write message body: %w", err)
+	}
+
+	if err := writeLogo(rel); err != nil {
+		return nil, err
+	}
+	if err := rel.Close(); err != nil {
 		return nil, fmt.Errorf("finalise message: %w", err)
 	}
 
-	out.WriteString(buf.String())
+	out.WriteString(related.String())
 	return []byte(out.String()), nil
+}
+
+// writeLogo adds the mark as an inline part. Content-Disposition "inline"
+// together with the Content-ID keeps mail clients from listing it as an
+// attachment next to the message.
+func writeLogo(mp *multipart.Writer) error {
+	h := textproto.MIMEHeader{}
+	h.Set("Content-Type", `image/png; name="github.png"`)
+	h.Set("Content-ID", "<"+LogoCID+">")
+	h.Set("Content-Disposition", `inline; filename="github.png"`)
+	h.Set("Content-Transfer-Encoding", "base64")
+	w, err := mp.CreatePart(h)
+	if err != nil {
+		return fmt.Errorf("build picture part: %w", err)
+	}
+	if _, err := io.WriteString(w, base64Bytes(logoPNG)); err != nil {
+		return fmt.Errorf("write picture part: %w", err)
+	}
+	return nil
 }
 
 func writePart(mp *multipart.Writer, contentType, body string) error {

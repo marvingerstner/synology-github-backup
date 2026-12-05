@@ -103,6 +103,7 @@
       <div class="card" id="last-result-card" hidden>
         <h3 data-i18n="overview.lastRun"></h3>
         <p id="last-result-summary" class="muted"></p>
+        <p class="notice warn" id="last-result-vanished" hidden></p>
         <div class="table-scroll"><table id="last-result-table"></table></div>
       </div>
     </section>
@@ -117,6 +118,9 @@
           </div>
           <button type="button" id="btn-repos-reload" data-i18n="repos.reload"></button>
         </div>
+
+        <label class="checkbox"><input type="checkbox" id="cfg-auto-include"><span data-i18n="repos.autoInclude"></span></label>
+        <p class="hint" data-i18n="repos.autoIncludeHelp"></p>
 
         <div class="toolbar">
           <input type="search" id="repos-search" data-i18n-placeholder="repos.search">
@@ -184,6 +188,14 @@
             <option value="never" data-i18n="settings.mailNever"></option>
           </select>
 
+          <label for="cfg-mail-language" data-i18n="settings.mailLanguage"></label>
+          <select id="cfg-mail-language">
+            <option value="" data-i18n="settings.mailLanguageAuto"></option>
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+          <p class="hint" data-i18n="settings.mailLanguageHelp"></p>
+
           <div class="grid-2">
             <div>
               <label for="cfg-smtp-host" data-i18n="settings.smtpHost"></label>
@@ -225,6 +237,13 @@
               <p class="hint" data-i18n="settings.smtpToHelp"></p>
             </div>
           </div>
+
+          <label for="cfg-web-url" data-i18n="settings.webUrl"></label>
+          <div class="inline">
+            <input type="text" id="cfg-web-url" placeholder="http://diskstation:8477">
+            <button type="button" id="btn-web-url-current" data-i18n="settings.webUrlCurrent"></button>
+          </div>
+          <p class="hint" data-i18n="settings.webUrlHelp"></p>
 
           <button type="button" id="btn-test-mail" data-i18n="settings.testMail"></button>
           <p class="notice" id="mail-result" hidden></p>

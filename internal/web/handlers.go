@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/user"
+	"regexp"
 	"strings"
 	"time"
 
@@ -175,8 +176,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 // by a flag saying whether one is stored.
 type configView struct {
 	Language      string   `json:"language"`
+	WebURL        string   `json:"web_url"`
 	TokenSet      bool     `json:"token_set"`
 	Selected      []string `json:"selected"`
+	AutoInclude   bool     `json:"auto_include"`
 	Directory     string   `json:"directory"`
 	RetentionDays int      `json:"retention_days"`
 	ScheduleOn    bool     `json:"schedule_enabled"`
@@ -191,13 +194,16 @@ type configView struct {
 	SMTPFrom        string `json:"smtp_from"`
 	SMTPTo          string `json:"smtp_to"`
 	MailMode        string `json:"mail_mode"`
+	MailLanguage    string `json:"mail_language"`
 }
 
 func viewOf(cfg config.Config) configView {
 	return configView{
 		Language:        cfg.Language,
+		WebURL:          cfg.WebURL,
 		TokenSet:        cfg.GitHub.Token != "",
 		Selected:        cfg.GitHub.Selected,
+		AutoInclude:     cfg.GitHub.AutoInclude,
 		Directory:       cfg.Backup.Directory,
 		RetentionDays:   cfg.Backup.RetentionDays,
 		ScheduleOn:      cfg.Schedule.Enabled,
@@ -211,6 +217,7 @@ func viewOf(cfg config.Config) configView {
 		SMTPFrom:        cfg.SMTP.From,
 		SMTPTo:          cfg.SMTP.To,
 		MailMode:        string(cfg.SMTP.Mode),
+		MailLanguage:    cfg.SMTP.Language,
 	}
 }
 
@@ -223,7 +230,9 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 // an empty string to clear it.
 type configUpdate struct {
 	Language      *string `json:"language"`
+	WebURL        *string `json:"web_url"`
 	Token         *string `json:"token"`
+	AutoInclude   *bool   `json:"auto_include"`
 	Directory     *string `json:"directory"`
 	RetentionDays *int    `json:"retention_days"`
 	ScheduleOn    *bool   `json:"schedule_enabled"`
@@ -237,6 +246,7 @@ type configUpdate struct {
 	SMTPFrom      *string `json:"smtp_from"`
 	SMTPTo        *string `json:"smtp_to"`
 	MailMode      *string `json:"mail_mode"`
+	MailLanguage  *string `json:"mail_language"`
 }
 
 func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +274,11 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 
 func (u configUpdate) applyTo(c *config.Config) {
 	setString(&c.Language, u.Language)
+	setString(&c.WebURL, u.WebURL)
 	setString(&c.GitHub.Token, u.Token)
+	if u.AutoInclude != nil {
+		c.GitHub.AutoInclude = *u.AutoInclude
+	}
 	setString(&c.Backup.Directory, u.Directory)
 	if u.RetentionDays != nil {
 		c.Backup.RetentionDays = *u.RetentionDays
@@ -288,9 +302,11 @@ func (u configUpdate) applyTo(c *config.Config) {
 	if u.MailMode != nil {
 		c.SMTP.Mode = config.MailMode(*u.MailMode)
 	}
+	setString(&c.SMTP.Language, u.MailLanguage)
 
 	c.Backup.Directory = strings.TrimRight(strings.TrimSpace(c.Backup.Directory), "/")
 	c.GitHub.Token = strings.TrimSpace(c.GitHub.Token)
+	c.WebURL = config.NormaliseWebURL(c.WebURL)
 }
 
 func setString(dst *string, src *string) {
@@ -346,7 +362,13 @@ func (s *Server) handleTestMail(w http.ResponseWriter, r *http.Request) {
 			Bytes: 4_718_592, Branches: 3, Tags: 2, Seconds: 89,
 		}},
 	}
-	subject, plain, htmlBody := report.Compose(cfg.Language, sample)
+	// The test mail is where the link gets checked, so it carries the address
+	// the browser is on right now even if nothing is stored yet.
+	link := cfg.WebURL
+	if link == "" {
+		link = requestOrigin(r)
+	}
+	subject, plain, htmlBody := report.Compose(cfg.MailLanguage(), sample, link)
 	subject = "[Test] " + subject
 
 	if err := mailer.Send(cfg.SMTP, subject, plain, htmlBody); err != nil {
@@ -380,6 +402,19 @@ func (s *Server) handleRepositories(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeCodedError(w, http.StatusBadGateway, githubCode(err), err.Error())
 		return
+	}
+
+	names := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		names = append(names, repo.FullName)
+	}
+	added, err := s.cfg.Discover(names)
+	if err != nil {
+		s.log.Warnf("could not record the repositories found in the account: %v", err)
+	} else if len(added) > 0 {
+		s.log.Infof("%d new repository(s) added to the backup automatically: %s",
+			len(added), strings.Join(added, ", "))
+		cfg = s.cfg.Get()
 	}
 
 	selected := make(map[string]bool, len(cfg.GitHub.Selected))
@@ -427,6 +462,8 @@ func (s *Server) handleRepositories(w http.ResponseWriter, r *http.Request) {
 		"account":        user.Login,
 		"repositories":   out,
 		"missing":        missing,
+		"auto_include":   cfg.GitHub.AutoInclude,
+		"auto_added":     added,
 		"rate_remaining": rate.Remaining,
 		"rate_limit":     rate.Limit,
 	})
@@ -563,6 +600,129 @@ func serviceAccount() string {
 		return u
 	}
 	return fmt.Sprintf("uid %d", os.Getuid())
+}
+
+// rememberOrigin records the address the browser reached the interface at, so
+// a report mail can link back to it. Only an empty setting is filled in: the
+// value is editable, and clearing it in the interface asks for a fresh
+// detection, which is how a NAS that moved to a DDNS name gets a working link.
+func (s *Server) rememberOrigin(r *http.Request) {
+	if s.cfg.Get().WebURL != "" {
+		return
+	}
+	origin := requestOrigin(r)
+	if origin == "" {
+		return
+	}
+	if _, err := s.cfg.Update(func(c *config.Config) {
+		if c.WebURL == "" {
+			c.WebURL = origin
+		}
+	}); err != nil {
+		s.log.Warnf("could not record the interface address %s: %v", origin, err)
+		return
+	}
+	s.log.Infof("interface address recorded as %s - report mails link there", origin)
+}
+
+// hostPattern covers host names, IPv4 and bracketed IPv6, each with an
+// optional port, and nothing else. The Host header is client-supplied, so a
+// value that does not look like a host never reaches the configuration.
+var hostPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+(:[0-9]{1,5})?$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$`)
+
+// requestOrigin derives the address to link to from a request.
+//
+// It prefers the IP address the connection actually arrived on over the name
+// the browser typed. A report is read on a phone or at the office, where the
+// name a NAS answers to at home often does not resolve, and an address that
+// does not resolve is a dead link in exactly the situation the link exists
+// for. The name is kept when there is no usable IP to put in its place.
+func requestOrigin(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	switch fwd := r.Header.Get("X-Forwarded-Proto"); fwd {
+	case "http", "https":
+		scheme = fwd
+	}
+
+	// A reverse proxy in front of the package means the name is deliberate and
+	// the IP behind it would not be reachable at all.
+	if fwd := firstField(r.Header.Get("X-Forwarded-Host")); fwd != "" {
+		if !hostPattern.MatchString(fwd) || isLoopbackHost(hostOf(fwd)) {
+			return ""
+		}
+		return scheme + "://" + fwd
+	}
+
+	if !hostPattern.MatchString(r.Host) {
+		return ""
+	}
+	name, port := hostOf(r.Host), portOf(r.Host)
+
+	if net.ParseIP(name) == nil {
+		if ip, localPort := localAddress(r); ip != "" {
+			name = ip
+			if port == "" {
+				port = localPort
+			}
+		}
+	}
+	if isLoopbackHost(name) {
+		return ""
+	}
+	if port == "" {
+		return scheme + "://" + name
+	}
+	return scheme + "://" + net.JoinHostPort(name, port)
+}
+
+// localAddress reports the IPv4 address and port the connection was accepted
+// on, which on a NAS listening on every interface is its address on the
+// network the browser reached it from. IPv6 is left alone: a link-local
+// address carries a zone that has no meaning on the device reading the mail.
+func localAddress(r *http.Request) (ip, port string) {
+	addr, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if addr == nil {
+		return "", ""
+	}
+	host, p, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return "", ""
+	}
+	parsed := net.ParseIP(host)
+	if parsed == nil || parsed.To4() == nil || parsed.IsLoopback() || parsed.IsUnspecified() {
+		return "", ""
+	}
+	return host, p
+}
+
+// hostOf strips the port and the IPv6 brackets from a Host header value.
+func hostOf(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.Trim(host, "[]")
+}
+
+func portOf(host string) string {
+	if _, p, err := net.SplitHostPort(host); err == nil {
+		return p
+	}
+	return ""
+}
+
+func isLoopbackHost(name string) bool {
+	if name == "" || strings.EqualFold(name, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(name)
+	return ip != nil && ip.IsLoopback()
+}
+
+func firstField(header string) string {
+	return strings.TrimSpace(strings.Split(header, ",")[0])
 }
 
 func clientIP(r *http.Request) string {

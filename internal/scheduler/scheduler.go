@@ -1,4 +1,4 @@
-// Package scheduler triggers the nightly backup run.
+// Package scheduler triggers the automatic backup run.
 package scheduler
 
 import (
@@ -94,7 +94,9 @@ func (s *Scheduler) evaluate(ctx context.Context, now time.Time) {
 		return
 	}
 
-	if len(cfg.GitHub.Selected) == 0 {
+	// With automatic inclusion on, the run goes ahead even with nothing
+	// selected: listing the account is how the first repositories arrive.
+	if len(cfg.GitHub.Selected) == 0 && !cfg.GitHub.AutoInclude {
 		s.log.Warnf("scheduled run skipped: no repositories selected")
 		if err := s.state.MarkScheduledDay(now); err != nil {
 			s.log.Errorf("could not record the skipped run: %v", err)

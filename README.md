@@ -1,8 +1,8 @@
 # GitHub Backup for Synology
 
-A DSM 7 package that backs up your GitHub repositories to your Synology every
-night, prunes old archives after a retention period you choose, and reports the
-result by e-mail.
+A DSM 7 package that backs up your GitHub repositories to your Synology once a
+day at a time you choose, prunes old archives after a retention period you
+choose, and reports the result by e-mail.
 
 Unpack an archive and you get **one folder per branch, holding that branch's
 files** — ready to open, copy or upload again, with no git involved. Next to
@@ -26,10 +26,15 @@ hardware you own, on a schedule, without you having to remember anything.
 - **Complete mirrors** — every branch, every tag, the full commit history
 - **Files you can actually use** — each branch is checked out into its own
   folder inside the ZIP
-- **Nightly schedule** with its own time zone, independent of DSM's settings
+- **Scheduled once a day** at a time you pick, with its own time zone,
+  independent of DSM's settings
+- **The selection kept up to date for you**, optionally: repositories created
+  later join the backup by themselves, deleted ones drop out and are named in
+  the report
 - **Retention** in days, with a hard guarantee that the most recent archive is
   never deleted
-- **E-mail reports** over SMTP — after every run, only on failures, or never
+- **E-mail reports** over SMTP — after every run, only on failures, or never,
+  each one linking straight back to the interface on the NAS
 - **One package for every DiskStation** — x86-64, ARM64 and ARMv7 binaries ship
   together and the right one is picked at startup
 - **No dependencies** — no Python, no Node.js, no Git Server package required
@@ -53,6 +58,10 @@ Grab the `.spk` from the [releases page](../../releases), or build it yourself
 
 The interface listens on port **8477**. If DSM's firewall is on, allow that
 port once.
+
+Upgrading works the same way: install the new `.spk` over the old one. Your
+settings, the selected repositories and the run history are kept, and so are
+the archives. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Setup
 
@@ -85,6 +94,29 @@ the real name filled in.
 
 *Repositories* lists everything the token can see, across your own account and
 any organisation you belong to. Tick what should be backed up.
+
+*Back up new repositories automatically* hands the upkeep of this list to the
+app. Every run begins by reading your account, and then:
+
+- a repository that has turned up since the last run joins the selection by
+  itself, so you do not have to remember to come back here;
+- a repository the account no longer holds leaves the selection, so it is not
+  retried on every run from now on.
+
+Both are named in the e-mail report. Anything you untick yourself stays
+unticked — the app remembers which repositories it has already offered you,
+and only genuinely new ones are adopted. Archives already written are never
+deleted by this: a repository that leaves the selection keeps everything that
+was backed up while it was in it, and a repository that comes back later is
+adopted again.
+
+The flip side is worth knowing: the app cannot tell a deleted repository from
+one the token stopped being allowed to see. If an organisation changes your
+access, those repositories leave the selection too. The report says which ones,
+the archives stay where they are, and ticking them again is all it takes. The
+one case that is caught is a token that lost everything at once: if the account
+lists no repositories at all, the selection is left alone and the run reports
+the repositories as failures instead.
 
 ![Repositories](docs/screenshots/repositories.png)
 
@@ -133,6 +165,11 @@ files keep their executable bit and symbolic links stay links.
 Each branch is a full copy of the files, so an archive grows with the number of
 branches: a repository with twenty branches contains its files twenty times.
 
+A repository with no commits yet — one created on GitHub and not pushed to —
+is backed up too. The archive holds the empty repository and a `BACKUP_INFO.txt`
+saying so, and the report lists it as *Empty* rather than *OK*, so an archive of
+a few kilobytes is never mistaken for a backup that quietly lost something.
+
 ## Retention
 
 After a successful run, archives older than the retention period are deleted —
@@ -165,10 +202,22 @@ back.
 Under *Settings → E-mail notification*, enter the SMTP server, the encryption
 (STARTTLS, SSL/TLS or none), credentials, sender and recipient. *Send report*
 decides whether you hear about every run, only failures, or nothing. *Send test
-e-mail* checks the connection immediately instead of waiting for the night.
+e-mail* checks the connection immediately instead of waiting for the next run.
+*Language of the notification* is separate from the language of the interface,
+for when the report goes to someone who reads a different one.
 
 The report names the number of repositories backed up, the data written,
-archives removed and every individual failure.
+archives removed, any repository that was adopted automatically or has gone
+missing, any repository that is still empty, and every individual failure.
+
+Every report also carries a link to this interface on the NAS, so a failure
+notification is one click away from the log. The address is detected the first
+time you sign in, and it is detected as an IP address rather than a host name:
+a report is often read on a phone or at the office, where the name the NAS
+answers to at home may not resolve. If the Synology is reached some other way —
+a DDNS host name, a reverse proxy — put that address into *Address of this
+interface* under *Settings → E-mail notification*; saving the field empty asks
+for a fresh detection.
 
 ![Log](docs/screenshots/log.png)
 

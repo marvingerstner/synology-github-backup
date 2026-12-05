@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,12 @@ const (
 type Config struct {
 	Language string `json:"language"`
 
+	// WebURL is the address this interface is reached at, used for the link in
+	// report mails. It is detected from the browser on the first signed-in
+	// request and can be corrected by hand, which is what a NAS reached
+	// through a DDNS name or a reverse proxy needs.
+	WebURL string `json:"web_url"`
+
 	// PasswordHash is empty until the first-run setup completes.
 	PasswordHash string `json:"password_hash"`
 	PasswordSalt string `json:"password_salt"`
@@ -53,6 +60,16 @@ type GitHub struct {
 	Token string `json:"token"`
 	// Selected holds "owner/name" identifiers of the repositories to back up.
 	Selected []string `json:"selected"`
+	// AutoInclude adds repositories that turn up in the account later on, so a
+	// newly created repository is backed up without anyone having to remember
+	// to tick it.
+	AutoInclude bool `json:"auto_include"`
+	// Known records every repository that has been seen at least once. It is
+	// what tells a genuinely new repository apart from one the user
+	// deliberately unticked. It is never pruned: a repository that drops out of
+	// sight for a while - an organisation permission being changed, say - must
+	// not come back as "new" and re-select itself.
+	Known []string `json:"known"`
 }
 
 // Backup describes where archives go and how long they are kept.
@@ -61,7 +78,7 @@ type Backup struct {
 	RetentionDays int    `json:"retention_days"`
 }
 
-// Schedule controls the nightly run.
+// Schedule controls the automatic run.
 type Schedule struct {
 	Enabled bool   `json:"enabled"`
 	Time    string `json:"time"` // "HH:MM" in the zone named below
@@ -99,6 +116,10 @@ type SMTP struct {
 	From     string   `json:"from"`
 	To       string   `json:"to"`
 	Mode     MailMode `json:"mode"`
+	// Language is the language of the report itself. It is separate from the
+	// interface language because the person reading the alert is not always
+	// the person who set the NAS up. Empty means "follow the interface".
+	Language string `json:"language"`
 }
 
 // Default returns a configuration with sensible starting values.
@@ -111,6 +132,15 @@ func Default() Config {
 	}
 }
 
+// MailLanguage is the language a report is written in: the one chosen for mail
+// if there is one, otherwise the language of the interface.
+func (c Config) MailLanguage() string {
+	if c.SMTP.Language != "" {
+		return c.SMTP.Language
+	}
+	return c.Language
+}
+
 // IsSetUp reports whether the first-run password has been chosen.
 func (c Config) IsSetUp() bool { return c.PasswordHash != "" }
 
@@ -119,6 +149,12 @@ func (c Config) IsSetUp() bool { return c.PasswordHash != "" }
 type Store struct {
 	path string
 	keys *Keyring
+
+	// writeMu serialises whole read-modify-write cycles. Without it two
+	// concurrent Update calls - a backup run discovering a new repository
+	// while the browser saves the settings, say - would each start from the
+	// same snapshot and the second would undo the first.
+	writeMu sync.Mutex
 
 	mu  sync.RWMutex
 	cfg Config
@@ -171,17 +207,31 @@ func (s *Store) load() error {
 func (s *Store) Get() Config {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cfg := s.cfg
+	return copyOf(s.cfg)
+}
+
+// copyOf detaches the slice-valued fields so a caller cannot reach back into
+// the stored configuration through them.
+func copyOf(cfg Config) Config {
 	cfg.GitHub.Selected = append([]string(nil), cfg.GitHub.Selected...)
+	cfg.GitHub.Known = append([]string(nil), cfg.GitHub.Known...)
 	return cfg
 }
 
 // Save validates, encrypts and atomically writes cfg.
 func (s *Store) Save(cfg Config) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.save(cfg)
+}
+
+// save is Save without the write lock, for callers that already hold it.
+func (s *Store) save(cfg Config) error {
 	if err := Validate(cfg); err != nil {
 		return err
 	}
 	cfg.GitHub.Selected = normaliseSelection(cfg.GitHub.Selected)
+	cfg.GitHub.Known = normaliseSelection(cfg.GitHub.Known)
 
 	out := stored(cfg)
 	var err error
@@ -208,16 +258,101 @@ func (s *Store) Save(cfg Config) error {
 
 // Update applies fn to a copy of the configuration and saves the result.
 func (s *Store) Update(fn func(*Config)) (Config, error) {
-	s.mu.Lock()
-	cfg := s.cfg
-	cfg.GitHub.Selected = append([]string(nil), cfg.GitHub.Selected...)
-	s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	s.mu.RLock()
+	cfg := copyOf(s.cfg)
+	s.mu.RUnlock()
 
 	fn(&cfg)
-	if err := s.Save(cfg); err != nil {
+	if err := s.save(cfg); err != nil {
 		return Config{}, err
 	}
 	return s.Get(), nil
+}
+
+// Discover reconciles the configuration with the repositories the token can
+// currently see. It returns the names it added to the selection, which is
+// empty unless automatic inclusion is switched on.
+//
+// The very first listing only records what is there. Treating it as a set of
+// new repositories would select the entire account at once - on a fresh
+// installation, and on one upgrading from a version without this setting.
+func (s *Store) Discover(visible []string) ([]string, error) {
+	var added []string
+	if _, err := s.Update(func(c *Config) { added = adopt(&c.GitHub, visible) }); err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// Forget drops repositories from the selection and from the record of what has
+// been seen. It is what happens to a repository that no longer exists on
+// GitHub: the next run does not try to clone it again, and should it ever come
+// back it counts as new and is adopted like any other new repository.
+//
+// The archives already written are not touched. Nothing here deletes a backup.
+func (s *Store) Forget(names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	drop := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		drop[name] = struct{}{}
+	}
+	_, err := s.Update(func(c *Config) {
+		c.GitHub.Selected = without(c.GitHub.Selected, drop)
+		c.GitHub.Known = without(c.GitHub.Known, drop)
+	})
+	return err
+}
+
+func without(list []string, drop map[string]struct{}) []string {
+	out := make([]string, 0, len(list))
+	for _, name := range list {
+		if _, gone := drop[name]; !gone {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func adopt(g *GitHub, visible []string) []string {
+	known := make(map[string]struct{}, len(g.Known)+len(visible))
+	for _, name := range g.Known {
+		known[name] = struct{}{}
+	}
+	first := len(known) == 0
+
+	note := func(name string) bool {
+		if _, seen := known[name]; seen {
+			return false
+		}
+		known[name] = struct{}{}
+		g.Known = append(g.Known, name)
+		return true
+	}
+
+	// Anything already chosen counts as known, whether or not the token can
+	// still see it.
+	for _, name := range g.Selected {
+		note(name)
+	}
+
+	var added []string
+	for _, name := range visible {
+		name = strings.TrimSpace(name)
+		if name == "" || !note(name) {
+			continue
+		}
+		if first || !g.AutoInclude {
+			continue
+		}
+		g.Selected = append(g.Selected, name)
+		added = append(added, name)
+	}
+	return added
 }
 
 var timeOfDay = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
@@ -227,6 +362,9 @@ var timeOfDay = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 func Validate(cfg Config) error {
 	if cfg.Language != "de" && cfg.Language != "en" {
 		return fmt.Errorf("language must be \"de\" or \"en\", got %q", cfg.Language)
+	}
+	if err := validateWebURL(cfg.WebURL); err != nil {
+		return err
 	}
 	if !timeOfDay.MatchString(cfg.Schedule.Time) {
 		return fmt.Errorf("schedule time must be HH:MM, got %q", cfg.Schedule.Time)
@@ -247,6 +385,11 @@ func Validate(cfg Config) error {
 	default:
 		return fmt.Errorf("unknown mail mode %q", cfg.SMTP.Mode)
 	}
+	switch cfg.SMTP.Language {
+	case "", "de", "en":
+	default:
+		return fmt.Errorf("report language must be empty, \"de\" or \"en\", got %q", cfg.SMTP.Language)
+	}
 	if cfg.SMTP.Mode != MailNever && cfg.SMTP.Host != "" {
 		switch cfg.SMTP.TLS {
 		case TLSStartTLS, TLSImplicit, TLSNone:
@@ -261,6 +404,32 @@ func Validate(cfg Config) error {
 		}
 	}
 	return nil
+}
+
+// validateWebURL accepts an empty value - no link is then put into the report
+// mails - or an absolute http(s) address with a host.
+func validateWebURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("the interface address is not a valid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("the interface address must start with http:// or https://, got %q", raw)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("the interface address is missing a host name, got %q", raw)
+	}
+	return nil
+}
+
+// NormaliseWebURL trims the value a form delivers into the form that is
+// stored: no surrounding space and no trailing slash, so appending a fragment
+// to it later cannot produce a double slash.
+func NormaliseWebURL(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
 // ParsePort turns a port string into an int, for form handling.

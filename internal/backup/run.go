@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,11 @@ type RepoResult struct {
 	Branches  int    `json:"branches"`
 	Tags      int    `json:"tags"`
 	Archive   string `json:"archive,omitempty"`
+	// Empty marks a repository that exists but holds no commits yet. It is
+	// backed up like any other - the archive documents it as empty - and the
+	// report says so, because an archive with nothing in it is otherwise
+	// indistinguishable from a backup that went wrong.
+	Empty bool `json:"empty,omitempty"`
 }
 
 // Result is the outcome of a whole run.
@@ -50,6 +56,14 @@ type Result struct {
 	TotalBytes int64        `json:"total_bytes"`
 	Removed    int          `json:"removed"`
 	FreedBytes int64        `json:"freed_bytes"`
+	// AutoAdded names the repositories this run picked up on its own because
+	// automatic inclusion is switched on. The report mentions them, since a
+	// repository joining the backup set is worth knowing about.
+	AutoAdded []string `json:"auto_added,omitempty"`
+	// Vanished names repositories that were selected but no longer exist on
+	// GitHub. They were dropped from the selection, so no later run tries to
+	// clone them again; their archives are left untouched.
+	Vanished []string `json:"vanished,omitempty"`
 	// Error holds a failure that stopped the run before any repository was
 	// processed, such as an unreachable backup directory. ErrorCode names it
 	// in a form the interface can translate.
@@ -57,8 +71,10 @@ type Result struct {
 	ErrorCode string `json:"error_code,omitempty"`
 }
 
-// OK reports whether the run finished with nothing failing.
-func (r Result) OK() bool { return r.Error == "" && r.Failed == 0 }
+// OK reports whether the run finished with nothing to report. A repository
+// that disappeared is not a failure of the run, but it is something the owner
+// has to hear about, so it keeps a report set to "only on failures" coming.
+func (r Result) OK() bool { return r.Error == "" && r.Failed == 0 && len(r.Vanished) == 0 }
 
 // Duration is how long the run took.
 func (r Result) Duration() time.Duration { return r.FinishedAt.Sub(r.StartedAt) }
@@ -170,7 +186,7 @@ func (r *Runner) Run(ctx context.Context, trigger string) (Result, error) {
 		return result, nil
 	}
 
-	repos, err := r.resolve(ctx, cfg)
+	sel, err := r.resolve(ctx, cfg)
 	if err != nil {
 		result.Error, result.ErrorCode = err.Error(), CodeOf(err)
 		result.FinishedAt = time.Now().In(loc)
@@ -178,6 +194,16 @@ func (r *Runner) Run(ctx context.Context, trigger string) (Result, error) {
 		r.finish(cfg, result)
 		return result, nil
 	}
+	result.AutoAdded, result.Vanished = sel.added, sel.vanished
+	repos := sel.repos
+	if len(repos) == 0 {
+		result.Error, result.ErrorCode = "no repositories selected", CodeNoSelection
+		result.FinishedAt = time.Now().In(loc)
+		r.log.Errorf("backup aborted: %s", result.Error)
+		r.finish(cfg, result)
+		return result, nil
+	}
+	r.setProgress(Progress{Running: true, Trigger: trigger, StartedAt: result.StartedAt, Total: len(repos)})
 
 	tmpRoot := filepath.Join(cfg.Backup.Directory, ".tmp")
 	if err := os.MkdirAll(tmpRoot, 0o750); err != nil {
@@ -234,7 +260,10 @@ func (r *Runner) precheck(cfg config.Config) error {
 	if err := CheckDirectory(cfg.Backup.Directory); err != nil {
 		return withCode(CodeDirNotWritable, err)
 	}
-	if len(cfg.GitHub.Selected) == 0 {
+	// With automatic inclusion on, an empty selection is not yet a reason to
+	// stop: listing the account may fill it. The check is repeated after
+	// discovery, where an empty result really is the end of the run.
+	if len(cfg.GitHub.Selected) == 0 && !cfg.GitHub.AutoInclude {
 		return codef(CodeNoSelection, "no repositories selected")
 	}
 	return nil
@@ -243,32 +272,80 @@ func (r *Runner) precheck(cfg config.Config) error {
 // resolve fetches current metadata for the selected repositories. Selections
 // that no longer exist are reported as failures rather than silently dropped,
 // because a repository vanishing is exactly what a backup should tell you about.
-func (r *Runner) resolve(ctx context.Context, cfg config.Config) ([]github.Repository, error) {
+// selection is what resolving the account produced: the repositories to back
+// up this run, and the changes the run made to the stored selection.
+type selection struct {
+	repos    []github.Repository
+	added    []string
+	vanished []string
+}
+
+func (r *Runner) resolve(ctx context.Context, cfg config.Config) (selection, error) {
+	var sel selection
 	all, rate, err := r.listRepos(ctx, cfg.GitHub.Token)
 	if err != nil {
-		return nil, err
+		return sel, err
 	}
 	if rate.Limit > 0 {
 		r.log.Infof("GitHub API budget: %d of %d remaining", rate.Remaining, rate.Limit)
 	}
 
 	byName := make(map[string]github.Repository, len(all))
+	names := make([]string, 0, len(all))
 	for _, repo := range all {
 		byName[repo.FullName] = repo
+		names = append(names, repo.FullName)
 	}
 
-	out := make([]github.Repository, 0, len(cfg.GitHub.Selected))
-	for _, name := range cfg.GitHub.Selected {
+	// Recording what the account holds is what lets the next run tell a new
+	// repository from one that was deliberately left out.
+	selected := cfg.GitHub.Selected
+	sel.added, err = r.cfg.Discover(names)
+	if err != nil {
+		r.log.Warnf("could not record the repositories found in the account: %v", err)
+	} else if len(sel.added) > 0 {
+		r.log.Infof("%d new repository(s) added to the backup automatically: %s",
+			len(sel.added), strings.Join(sel.added, ", "))
+		selected = r.cfg.Get().GitHub.Selected
+	}
+
+	// An account that lists nothing at all while repositories are selected is
+	// far more likely a token that lost its permissions than every repository
+	// being deleted at once - so nothing is dropped on the strength of it.
+	tidy := cfg.GitHub.AutoInclude && len(all) > 0
+	if cfg.GitHub.AutoInclude && len(all) == 0 && len(selected) > 0 {
+		r.log.Warnf("the account lists no repositories at all - the selection is left untouched")
+	}
+
+	out := make([]github.Repository, 0, len(selected))
+	for _, name := range selected {
 		repo, ok := byName[name]
 		if !ok {
+			// In automatic mode the selection is the app's to keep tidy: a
+			// repository the account no longer holds is dropped and named in
+			// the report, rather than failing every run from now on.
+			if tidy {
+				sel.vanished = append(sel.vanished, name)
+				continue
+			}
 			r.log.Warnf("%s is selected but not visible to this token - skipping", name)
 			// Synthesise an entry so the run reports it as a failure.
 			repo = github.Repository{FullName: name}
 		}
 		out = append(out, repo)
 	}
+
+	if len(sel.vanished) > 0 {
+		r.log.Warnf("%d repository(s) no longer exist in the account and were removed from the selection: %s",
+			len(sel.vanished), strings.Join(sel.vanished, ", "))
+		if err := r.cfg.Forget(sel.vanished); err != nil {
+			r.log.Errorf("could not update the selection: %v", err)
+		}
+	}
+
 	sort.Slice(out, func(i, j int) bool { return out[i].FullName < out[j].FullName })
-	return out, nil
+	sel.repos = out
+	return sel, nil
 }
 
 func (r *Runner) backupOne(ctx context.Context, cfg config.Config, repo github.Repository, tmpRoot string, loc *time.Location) RepoResult {
@@ -316,6 +393,11 @@ func (r *Runner) backupOne(ctx context.Context, cfg config.Config, repo github.R
 		// Not fatal: the clone is on disk and worth archiving even if the ref
 		// summary could not be read.
 		r.log.Warnf("%s: could not read ref summary: %v", repo.FullName, err)
+	} else if stats.Branches == 0 && stats.Tags == 0 && stats.Head == "" {
+		// Only trust this when the refs were actually readable; a failed
+		// inspection leaves the same zeroes behind.
+		res.Empty = true
+		r.log.Infof("%s has no commits yet - the archive documents it as empty", repo.FullName)
 	}
 	res.Branches, res.Tags = stats.Branches, stats.Tags
 

@@ -35,23 +35,23 @@ func failedRun() backup.Result {
 }
 
 func TestSubjectReflectsTheOutcome(t *testing.T) {
-	okDE, _, _ := Compose("de", successfulRun())
+	okDE, _, _ := Compose("de", successfulRun(), "")
 	if !strings.Contains(okDE, "3") || !strings.Contains(okDE, "gesichert") {
 		t.Errorf("German success subject: %q", okDE)
 	}
 
-	okEN, _, _ := Compose("en", successfulRun())
+	okEN, _, _ := Compose("en", successfulRun(), "")
 	if !strings.Contains(okEN, "3") || !strings.Contains(okEN, "backed up") {
 		t.Errorf("English success subject: %q", okEN)
 	}
 
-	failDE, _, _ := Compose("de", failedRun())
+	failDE, _, _ := Compose("de", failedRun(), "")
 	if !strings.Contains(failDE, "1") || !strings.Contains(failDE, "fehlgeschlagen") {
 		t.Errorf("German failure subject: %q", failDE)
 	}
 
 	aborted := backup.Result{Error: "no backup directory configured", StartedAt: time.Now(), FinishedAt: time.Now()}
-	abortedEN, plain, _ := Compose("en", aborted)
+	abortedEN, plain, _ := Compose("en", aborted, "")
 	if !strings.Contains(abortedEN, "aborted") {
 		t.Errorf("aborted subject: %q", abortedEN)
 	}
@@ -62,7 +62,7 @@ func TestSubjectReflectsTheOutcome(t *testing.T) {
 
 func TestBothBodiesListEveryRepository(t *testing.T) {
 	for _, lang := range []string{"de", "en"} {
-		_, plain, htmlBody := Compose(lang, failedRun())
+		_, plain, htmlBody := Compose(lang, failedRun(), "")
 		for _, name := range []string{"octocat/one", "octocat/two", "octocat/three"} {
 			if !strings.Contains(plain, name) {
 				t.Errorf("%s plain body is missing %s", lang, name)
@@ -83,7 +83,7 @@ func TestHTMLBodyEscapesRepositoryContent(t *testing.T) {
 	r.Repos[0].OK = false
 	r.Repos[0].Error = `<img src=x onerror=alert(2)>`
 
-	_, _, htmlBody := Compose("en", r)
+	_, _, htmlBody := Compose("en", r, "")
 	// Escaping the angle brackets is what disarms these values: the payload
 	// then renders as visible text rather than as a tag.
 	for _, raw := range []string{"<script>", "<img src=x"} {
@@ -99,7 +99,7 @@ func TestHTMLBodyEscapesRepositoryContent(t *testing.T) {
 }
 
 func TestUnknownLanguageFallsBackToEnglish(t *testing.T) {
-	subject, _, _ := Compose("fr", successfulRun())
+	subject, _, _ := Compose("fr", successfulRun(), "")
 	if !strings.Contains(subject, "backed up") {
 		t.Errorf("got %q, want the English fallback", subject)
 	}
@@ -169,7 +169,7 @@ func TestErrorCodesAreTranslated(t *testing.T) {
 		StartedAt: time.Now(), FinishedAt: time.Now(),
 	}
 
-	_, plainDE, htmlDE := Compose("de", aborted)
+	_, plainDE, htmlDE := Compose("de", aborted, "")
 	if !strings.Contains(plainDE, "GitHub hat den Token abgelehnt") {
 		t.Errorf("the German body does not carry the translated reason:\n%s", plainDE)
 	}
@@ -182,7 +182,7 @@ func TestErrorCodesAreTranslated(t *testing.T) {
 		t.Error("the technical detail was dropped from the German body")
 	}
 
-	_, plainEN, _ := Compose("en", aborted)
+	_, plainEN, _ := Compose("en", aborted, "")
 	if !strings.Contains(plainEN, "GitHub rejected the token") {
 		t.Errorf("the English body lost the reason:\n%s", plainEN)
 	}
@@ -195,7 +195,7 @@ func TestPerRepositoryErrorCodesAreTranslated(t *testing.T) {
 	r.Repos[0].ErrorCode = backup.CodeRepoNotVisible
 	r.Failed, r.Succeeded = 1, 2
 
-	_, plain, _ := Compose("de", r)
+	_, plain, _ := Compose("de", r, "")
 	if !strings.Contains(plain, "nicht mehr sichtbar") {
 		t.Errorf("the per-repository reason was not translated:\n%s", plain)
 	}
@@ -206,7 +206,7 @@ func TestUnknownErrorCodeFallsBackToTheDetail(t *testing.T) {
 		Error: "something specific went wrong", ErrorCode: "not_a_known_code",
 		StartedAt: time.Now(), FinishedAt: time.Now(),
 	}
-	_, plain, _ := Compose("de", aborted)
+	_, plain, _ := Compose("de", aborted, "")
 	if !strings.Contains(plain, "something specific went wrong") {
 		t.Errorf("an untranslatable error lost its message:\n%s", plain)
 	}
@@ -215,7 +215,7 @@ func TestUnknownErrorCodeFallsBackToTheDetail(t *testing.T) {
 // Umlauts in the German labels must not throw the aligned columns off, which
 // byte-based padding would do.
 func TestGermanPlainBodyColumnsStayAligned(t *testing.T) {
-	_, plain, _ := Compose("de", successfulRun())
+	_, plain, _ := Compose("de", successfulRun(), "")
 
 	var widths []int
 	for _, line := range strings.Split(plain, "\n") {
@@ -236,5 +236,187 @@ func TestGermanPlainBodyColumnsStayAligned(t *testing.T) {
 				i, w, widths[0], plain)
 			break
 		}
+	}
+}
+
+func TestReportLinksBackToTheInterface(t *testing.T) {
+	const link = "http://diskstation:8477"
+
+	for _, run := range []backup.Result{successfulRun(), failedRun()} {
+		_, plain, htmlBody := Compose("de", run, link)
+		if !strings.Contains(plain, link) {
+			t.Errorf("the plain body carries no link to the interface:\n%s", plain)
+		}
+		if !strings.Contains(htmlBody, `href="`+link+`"`) {
+			t.Errorf("the HTML body carries no link to the interface:\n%s", htmlBody)
+		}
+	}
+
+	// An aborted run is the case the link exists for.
+	aborted := backup.Result{
+		Error: "no backup directory configured", ErrorCode: backup.CodeNoDirectory,
+		StartedAt: time.Now(), FinishedAt: time.Now(),
+	}
+	_, plain, htmlBody := Compose("en", aborted, link)
+	if !strings.Contains(plain, link) || !strings.Contains(htmlBody, link) {
+		t.Error("an aborted run was reported without a link to the interface")
+	}
+}
+
+func TestReportWithoutAnAddressCarriesNoLink(t *testing.T) {
+	_, plain, htmlBody := Compose("de", successfulRun(), "")
+	if strings.Contains(plain, "http") {
+		t.Errorf("the plain body invented a link:\n%s", plain)
+	}
+	if strings.Contains(htmlBody, "<a href") {
+		t.Errorf("the HTML body invented a link:\n%s", htmlBody)
+	}
+}
+
+// A hand-edited configuration file is the only way such a value can arrive,
+// but a "javascript:" href in someone's mail client is not an acceptable
+// outcome of it.
+func TestOnlyHTTPAddressesBecomeLinks(t *testing.T) {
+	for _, raw := range []string{"javascript:alert(1)", "file:///etc/passwd", "nas:8477", " "} {
+		_, plain, htmlBody := Compose("en", successfulRun(), raw)
+		if strings.Contains(htmlBody, "<a href") {
+			t.Errorf("%q was turned into a link:\n%s", raw, htmlBody)
+		}
+		if strings.Contains(plain, strings.TrimSpace(raw)) && strings.TrimSpace(raw) != "" {
+			t.Errorf("%q reached the plain body", raw)
+		}
+	}
+}
+
+func TestAdoptedRepositoriesAreNamedInTheReport(t *testing.T) {
+	run := successfulRun()
+	run.AutoAdded = []string{"octocat/three"}
+
+	for _, lang := range []string{"de", "en"} {
+		_, plain, htmlBody := Compose(lang, run, "")
+		if !strings.Contains(plain, "octocat/three") {
+			t.Errorf("%s plain body does not name the adopted repository", lang)
+		}
+		if !strings.Contains(htmlBody, "octocat/three") {
+			t.Errorf("%s HTML body does not name the adopted repository", lang)
+		}
+	}
+
+	_, plainDE, _ := Compose("de", run, "")
+	if !strings.Contains(plainDE, "Neu aufgenommen") {
+		t.Errorf("the German body has no label for the adopted repositories:\n%s", plainDE)
+	}
+}
+
+func TestNotifyUsesTheConfiguredAddress(t *testing.T) {
+	var body string
+	n := &Notifier{
+		log: logging.Discard(),
+		send: func(_ config.SMTP, _, plain, _ string) error {
+			body = plain
+			return nil
+		},
+	}
+
+	cfg := config.Default()
+	cfg.SMTP.Host = "smtp.example.com"
+	cfg.WebURL = "https://nas.example.com"
+	n.Notify(cfg, successfulRun())
+
+	if !strings.Contains(body, "https://nas.example.com") {
+		t.Errorf("the sent report does not link to the configured address:\n%s", body)
+	}
+}
+
+func TestAVanishedRepositoryIsSpelledOutInTheReport(t *testing.T) {
+	run := successfulRun()
+	run.Vanished = []string{"octocat/deleted-repo"}
+
+	subject, plain, htmlBody := Compose("de", run, "")
+	if !strings.Contains(subject, "nicht mehr vorhanden") {
+		t.Errorf("the subject says nothing about it: %q", subject)
+	}
+	for _, body := range []string{plain, htmlBody} {
+		if !strings.Contains(body, "octocat/deleted-repo") {
+			t.Errorf("the repository is not named:\n%s", body)
+		}
+		// The reader has to be told what happens next, or they will go looking
+		// for the setting themselves.
+		if !strings.Contains(body, "aus der Auswahl entfernt") {
+			t.Errorf("the body does not say the selection was changed:\n%s", body)
+		}
+	}
+
+	_, plainEN, _ := Compose("en", run, "")
+	if !strings.Contains(plainEN, "removed from the selection") {
+		t.Errorf("the English body does not say what happened:\n%s", plainEN)
+	}
+}
+
+func TestAVanishedRepositoryStillReachesAnOnFailureRecipient(t *testing.T) {
+	var sent bool
+	n := &Notifier{
+		log:  logging.Discard(),
+		send: func(config.SMTP, string, string, string) error { sent = true; return nil },
+	}
+
+	cfg := config.Default()
+	cfg.SMTP.Host = "smtp.example.com"
+	cfg.SMTP.Mode = config.MailOnError
+
+	run := successfulRun()
+	run.Vanished = []string{"octocat/deleted-repo"}
+	n.Notify(cfg, run)
+
+	if !sent {
+		t.Error("nobody was told that a repository disappeared")
+	}
+}
+
+func TestTheReportLanguageCanDifferFromTheInterface(t *testing.T) {
+	var subject string
+	n := &Notifier{
+		log: logging.Discard(),
+		send: func(_ config.SMTP, s, _, _ string) error {
+			subject = s
+			return nil
+		},
+	}
+
+	cfg := config.Default() // interface in German
+	cfg.SMTP.Host = "smtp.example.com"
+	cfg.SMTP.Language = "en"
+	n.Notify(cfg, successfulRun())
+
+	if !strings.Contains(subject, "backed up") {
+		t.Errorf("subject is %q, want the English report", subject)
+	}
+}
+
+func TestAnEmptyRepositoryIsNamedAsEmptyNotAsPlainOK(t *testing.T) {
+	run := successfulRun()
+	run.Repos[1].Empty = true
+	run.Repos[1].Branches, run.Repos[1].Tags = 0, 0
+
+	for _, lang := range []string{"de", "en"} {
+		_, plain, htmlBody := Compose(lang, run, "")
+		word := map[string]string{"de": "Leer", "en": "Empty"}[lang]
+		for name, body := range map[string]string{"plain": plain, "html": htmlBody} {
+			if !strings.Contains(body, word) {
+				t.Errorf("%s %s body never says the repository is empty:\n%s", lang, name, body)
+			}
+			if !strings.Contains(body, "octocat/two") {
+				t.Errorf("%s %s body does not name it", lang, name)
+			}
+		}
+		// It is not a failure and must not be dressed up as one.
+		if strings.Contains(plain, "[Fehler] octocat/two") || strings.Contains(plain, "[Failed] octocat/two") {
+			t.Errorf("%s: the empty repository was reported as a failure:\n%s", lang, plain)
+		}
+	}
+
+	// The run as a whole stays unremarkable, so nobody is paged over it.
+	if !run.OK() {
+		t.Error("an empty repository made the run look like it needs attention")
 	}
 }

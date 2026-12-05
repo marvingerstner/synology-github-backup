@@ -1,8 +1,11 @@
 package backup
 
 import (
+	"archive/zip"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -273,4 +276,356 @@ func TestArchiveNamesDoNotCollideAcrossOwners(t *testing.T) {
 			t.Errorf("expected a separate folder %s: %v", want, err)
 		}
 	}
+}
+
+// fakeListing stands in for the GitHub account listing, so a test can let a
+// repository appear between two runs.
+func fakeListing(names ...string) func(context.Context, string) ([]github.Repository, github.RateLimit, error) {
+	return func(context.Context, string) ([]github.Repository, github.RateLimit, error) {
+		repos := make([]github.Repository, 0, len(names))
+		for _, name := range names {
+			repos = append(repos, github.Repository{
+				FullName: name, DefaultBranch: "main",
+				HTMLURL: "https://github.com/" + name,
+			})
+		}
+		return repos, github.RateLimit{Remaining: 4999, Limit: 5000}, nil
+	}
+}
+
+func TestAutomaticInclusionBacksUpARepositoryThatAppearsLater(t *testing.T) {
+	f := newRunnerFixture(t, "octocat/hello-world")
+	if _, err := f.cfgStore.Update(func(c *config.Config) { c.GitHub.AutoInclude = true }); err != nil {
+		t.Fatalf("enable automatic inclusion: %v", err)
+	}
+
+	// The first run only records what the account holds.
+	first, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if len(first.AutoAdded) != 0 {
+		t.Fatalf("the first run adopted %v, want nothing", first.AutoAdded)
+	}
+
+	f.runner.listRepos = fakeListing("octocat/hello-world", "acme/tooling")
+
+	second, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if len(second.AutoAdded) != 1 || second.AutoAdded[0] != "acme/tooling" {
+		t.Fatalf("adopted %v, want acme/tooling", second.AutoAdded)
+	}
+	if second.Succeeded != 2 {
+		t.Errorf("succeeded=%d, want both repositories backed up", second.Succeeded)
+	}
+	if _, err := os.Stat(filepath.Join(f.backups, "acme__tooling")); err != nil {
+		t.Errorf("the adopted repository produced no archive folder: %v", err)
+	}
+
+	// The selection itself is updated, so the interface shows the repository as
+	// chosen and a later run keeps backing it up.
+	var found bool
+	for _, name := range f.cfgStore.Get().GitHub.Selected {
+		if name == "acme/tooling" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the adopted repository was not written to the stored selection")
+	}
+}
+
+func TestAutomaticInclusionLeavesADeselectedRepositoryAlone(t *testing.T) {
+	f := newRunnerFixture(t, "octocat/hello-world", "acme/tooling")
+	if _, err := f.cfgStore.Update(func(c *config.Config) { c.GitHub.AutoInclude = true }); err != nil {
+		t.Fatalf("enable automatic inclusion: %v", err)
+	}
+	if _, err := f.runner.Run(context.Background(), TriggerSchedule); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+
+	// The user drops one repository from the selection. Automatic inclusion
+	// must not undo that on the next run.
+	if _, err := f.cfgStore.Update(func(c *config.Config) {
+		c.GitHub.Selected = []string{"octocat/hello-world"}
+	}); err != nil {
+		t.Fatalf("deselect: %v", err)
+	}
+
+	second, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if len(second.AutoAdded) != 0 {
+		t.Fatalf("a deselected repository was adopted again: %v", second.AutoAdded)
+	}
+	if second.Succeeded != 1 {
+		t.Errorf("succeeded=%d, want only the one still selected", second.Succeeded)
+	}
+}
+
+func TestRunWithAutomaticInclusionStillReportsAnEmptyAccount(t *testing.T) {
+	// Nothing selected and nothing to adopt is the end of the run, not a
+	// silent success.
+	f := newRunnerFixture(t, "octocat/hello-world")
+	if _, err := f.cfgStore.Update(func(c *config.Config) {
+		c.GitHub.AutoInclude = true
+		c.GitHub.Selected = nil
+	}); err != nil {
+		t.Fatalf("configure: %v", err)
+	}
+	f.runner.listRepos = fakeListing()
+
+	result, err := f.runner.Run(context.Background(), TriggerManual)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.ErrorCode != CodeNoSelection {
+		t.Errorf("error code %q, want %q", result.ErrorCode, CodeNoSelection)
+	}
+}
+
+func TestAutomaticModeDropsARepositoryThatNoLongerExists(t *testing.T) {
+	f := newRunnerFixture(t, "octocat/hello-world", "acme/tooling")
+	if _, err := f.cfgStore.Update(func(c *config.Config) { c.GitHub.AutoInclude = true }); err != nil {
+		t.Fatalf("enable automatic inclusion: %v", err)
+	}
+	if _, err := f.runner.Run(context.Background(), TriggerSchedule); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	survivor := filepath.Join(f.backups, "acme__tooling")
+	if _, err := os.Stat(survivor); err != nil {
+		t.Fatalf("the first run wrote no archive for acme/tooling: %v", err)
+	}
+
+	// The repository is deleted on GitHub.
+	f.runner.listRepos = fakeListing("octocat/hello-world")
+
+	second, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if len(second.Vanished) != 1 || second.Vanished[0] != "acme/tooling" {
+		t.Fatalf("vanished=%v, want acme/tooling", second.Vanished)
+	}
+	// It is reported, not counted as a failed backup.
+	if second.Failed != 0 || second.Succeeded != 1 {
+		t.Errorf("succeeded=%d failed=%d, want 1 and 0", second.Succeeded, second.Failed)
+	}
+	// But the run is not silent: "only on failures" must still send this.
+	if second.OK() {
+		t.Error("a run that lost a repository reported itself as unremarkable")
+	}
+	// The archives already written are never touched.
+	if _, err := os.Stat(survivor); err != nil {
+		t.Errorf("the archives of the deleted repository were removed: %v", err)
+	}
+
+	for _, name := range f.cfgStore.Get().GitHub.Selected {
+		if name == "acme/tooling" {
+			t.Fatal("the deleted repository is still selected and would be retried every run")
+		}
+	}
+
+	// A third run has nothing left to say about it.
+	third, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("third run: %v", err)
+	}
+	if len(third.Vanished) != 0 {
+		t.Errorf("the next run reported %v again", third.Vanished)
+	}
+	if !third.OK() {
+		t.Error("the next run was still marked as needing attention")
+	}
+}
+
+func TestARepositoryThatComesBackIsPickedUpAgain(t *testing.T) {
+	f := newRunnerFixture(t, "octocat/hello-world", "acme/tooling")
+	if _, err := f.cfgStore.Update(func(c *config.Config) { c.GitHub.AutoInclude = true }); err != nil {
+		t.Fatalf("enable automatic inclusion: %v", err)
+	}
+	if _, err := f.runner.Run(context.Background(), TriggerSchedule); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+
+	f.runner.listRepos = fakeListing("octocat/hello-world")
+	if _, err := f.runner.Run(context.Background(), TriggerSchedule); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+
+	// Whatever made it disappear is over - a token that lost an organisation,
+	// a repository restored from the trash. It counts as new and is adopted.
+	f.runner.listRepos = fakeListing("octocat/hello-world", "acme/tooling")
+	third, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("third run: %v", err)
+	}
+	if len(third.AutoAdded) != 1 || third.AutoAdded[0] != "acme/tooling" {
+		t.Fatalf("auto added %v, want acme/tooling back", third.AutoAdded)
+	}
+	if third.Succeeded != 2 {
+		t.Errorf("succeeded=%d, want both repositories again", third.Succeeded)
+	}
+}
+
+func TestWithoutAutomaticModeAMissingRepositoryStaysSelected(t *testing.T) {
+	// The selection is the user's own; nothing removes an entry behind their
+	// back. The run reports the repository as a failure, as it always has.
+	f := newRunnerFixture(t, "octocat/hello-world", "acme/tooling")
+	f.runner.listRepos = fakeListing("octocat/hello-world")
+
+	result, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Vanished) != 0 {
+		t.Errorf("vanished=%v, want nothing dropped", result.Vanished)
+	}
+	if result.Failed != 1 {
+		t.Errorf("failed=%d, want the missing repository reported as a failure", result.Failed)
+	}
+	if len(f.cfgStore.Get().GitHub.Selected) != 2 {
+		t.Error("the selection was changed although automatic mode is off")
+	}
+}
+
+func TestAnEmptyAccountDoesNotWipeTheSelection(t *testing.T) {
+	// A token that lost its permissions lists nothing. Taking that as "every
+	// repository was deleted" would throw the whole selection away in one go.
+	f := newRunnerFixture(t, "octocat/hello-world", "acme/tooling")
+	if _, err := f.cfgStore.Update(func(c *config.Config) { c.GitHub.AutoInclude = true }); err != nil {
+		t.Fatalf("enable automatic inclusion: %v", err)
+	}
+	f.runner.listRepos = fakeListing()
+
+	result, err := f.runner.Run(context.Background(), TriggerSchedule)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(result.Vanished) != 0 {
+		t.Errorf("vanished=%v, want nothing dropped", result.Vanished)
+	}
+	if len(f.cfgStore.Get().GitHub.Selected) != 2 {
+		t.Fatalf("the selection is now %v, want both repositories kept",
+			f.cfgStore.Get().GitHub.Selected)
+	}
+	// They are still reported, so the problem does not pass unnoticed.
+	if result.Failed != 2 {
+		t.Errorf("failed=%d, want both reported", result.Failed)
+	}
+}
+
+// makeEmptySourceRepo is a repository that exists but holds no commit, which
+// is what a repository created on GitHub a minute ago looks like.
+func makeEmptySourceRepo(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "empty.git")
+	cmd := exec.Command("git", "init", "--bare", "--quiet", "--initial-branch=main", dir)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, out)
+	}
+	return dir
+}
+
+// A repository with no commits has to be backed up, not reported as broken -
+// and it has to work the same whether the NAS has a git binary or falls back
+// to the built-in implementation, which is the case the package is built for.
+func TestAnEmptyRepositoryIsBackedUpAndMarkedAsEmpty(t *testing.T) {
+	for _, backend := range []string{"git binary", "built-in"} {
+		t.Run(backend, func(t *testing.T) {
+			f := newRunnerFixture(t, "octocat/fresh-repo")
+			source := makeEmptySourceRepo(t)
+			f.runner.cloner.remoteURL = func(string) string { return source }
+			if backend == "built-in" {
+				f.runner.cloner.GitBinary = ""
+			}
+
+			result, err := f.runner.Run(context.Background(), TriggerManual)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if result.Succeeded != 1 || result.Failed != 0 {
+				t.Fatalf("succeeded=%d failed=%d, want the empty repository backed up: %+v",
+					result.Succeeded, result.Failed, result.Repos)
+			}
+
+			rr := result.Repos[0]
+			if !rr.Empty {
+				t.Error("the repository was not marked as empty, so nothing tells the owner about it")
+			}
+			if rr.Branches != 0 || rr.Tags != 0 {
+				t.Errorf("branches=%d tags=%d, want none", rr.Branches, rr.Tags)
+			}
+			if rr.Bytes <= 0 {
+				t.Error("no archive was written for the empty repository")
+			}
+
+			// An archive really exists on disk, so a later restore has
+			// something to look at.
+			entries, err := os.ReadDir(filepath.Join(f.backups, "octocat__fresh-repo"))
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("entries=%v err=%v, want one archive", entries, err)
+			}
+
+			// And it says so in a way a person can read.
+			zipPath := filepath.Join(f.backups, "octocat__fresh-repo", entries[0].Name())
+			note := readArchiveFile(t, zipPath, "BACKUP_INFO.txt")
+			if !strings.Contains(note, "leer") {
+				t.Errorf("the note in the archive does not mention that it is empty:\n%s", note)
+			}
+		})
+	}
+}
+
+// A repository that is empty must not be mistaken for one whose backup went
+// wrong: the run stays successful and keeps quiet for an "on failures only"
+// recipient.
+func TestAnEmptyRepositoryIsNotAFailure(t *testing.T) {
+	f := newRunnerFixture(t, "octocat/fresh-repo")
+	source := makeEmptySourceRepo(t)
+	f.runner.cloner.remoteURL = func(string) string { return source }
+
+	result, err := f.runner.Run(context.Background(), TriggerManual)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !result.OK() {
+		t.Error("a run that backed up an empty repository reported itself as needing attention")
+	}
+}
+
+// readArchiveFile returns one file out of a ZIP, for checking what the archive
+// actually tells a person who opens it.
+func readArchiveFile(t *testing.T, archivePath, name string) string {
+	t.Helper()
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		if f.Name != name {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		defer rc.Close()
+		body, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(body)
+	}
+	t.Fatalf("%s is not in the archive", name)
+	return ""
 }
