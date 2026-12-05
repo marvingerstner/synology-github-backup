@@ -77,13 +77,14 @@ type manifest struct {
 
 func (m manifest) render() string {
 	var b strings.Builder
-	head := m.Stats.Head
-	if head == "" {
-		head = "(leeres Repository)"
-	}
 	gitDir := m.repoName() + ".git"
+	empty := m.Stats.Head == ""
 
 	if m.Language == "de" {
+		head := m.Stats.Head
+		if empty {
+			head = "(noch keine Commits)"
+		}
 		fmt.Fprintf(&b, "GitHub-Backup\n=============\n\n")
 		fmt.Fprintf(&b, "Repository:      %s\n", m.FullName)
 		fmt.Fprintf(&b, "URL:             %s\n", m.HTMLURL)
@@ -94,9 +95,15 @@ func (m manifest) render() string {
 		fmt.Fprintf(&b, "HEAD:            %s\n\n", head)
 
 		fmt.Fprintf(&b, "Inhalt dieses Archivs\n---------------------\n\n")
-		fmt.Fprintf(&b, "Für jeden Branch gibt es einen Ordner mit den fertigen Dateien.\n")
-		fmt.Fprintf(&b, "Du kannst sie direkt öffnen, kopieren oder wieder hochladen —\n")
-		fmt.Fprintf(&b, "git wird dafür nicht gebraucht.\n\n")
+		if empty {
+			fmt.Fprintf(&b, "Dieses Repository war zum Zeitpunkt der Sicherung leer: es\n")
+			fmt.Fprintf(&b, "enthielt noch keinen einzigen Commit. Gesichert ist deshalb nur\n")
+			fmt.Fprintf(&b, "das leere Repository selbst - das ist kein Fehler.\n\n")
+		} else {
+			fmt.Fprintf(&b, "Für jeden Branch gibt es einen Ordner mit den fertigen Dateien.\n")
+			fmt.Fprintf(&b, "Du kannst sie direkt öffnen, kopieren oder wieder hochladen —\n")
+			fmt.Fprintf(&b, "git wird dafür nicht gebraucht.\n\n")
+		}
 		m.renderBranchList(&b, "Datei", "Dateien", "übersprungen")
 		fmt.Fprintf(&b, "\n  %-28s vollständige Historie (alle Commits und Tags)\n\n", gitDir+"/")
 
@@ -109,6 +116,10 @@ func (m manifest) render() string {
 		return b.String()
 	}
 
+	head := m.Stats.Head
+	if empty {
+		head = "(no commits yet)"
+	}
 	fmt.Fprintf(&b, "GitHub backup\n=============\n\n")
 	fmt.Fprintf(&b, "Repository:     %s\n", m.FullName)
 	fmt.Fprintf(&b, "URL:            %s\n", m.HTMLURL)
@@ -119,8 +130,14 @@ func (m manifest) render() string {
 	fmt.Fprintf(&b, "HEAD:           %s\n\n", head)
 
 	fmt.Fprintf(&b, "What is in this archive\n-----------------------\n\n")
-	fmt.Fprintf(&b, "Every branch has a folder holding its files, ready to use.\n")
-	fmt.Fprintf(&b, "Open them, copy them or upload them again - no git required.\n\n")
+	if empty {
+		fmt.Fprintf(&b, "This repository was empty when it was backed up: it held no\n")
+		fmt.Fprintf(&b, "commit at all. What is stored here is the empty repository\n")
+		fmt.Fprintf(&b, "itself - this is not a failure.\n\n")
+	} else {
+		fmt.Fprintf(&b, "Every branch has a folder holding its files, ready to use.\n")
+		fmt.Fprintf(&b, "Open them, copy them or upload them again - no git required.\n\n")
+	}
 	m.renderBranchList(&b, "file", "files", "skipped")
 	fmt.Fprintf(&b, "\n  %-28s complete history (every commit and tag)\n\n", gitDir+"/")
 

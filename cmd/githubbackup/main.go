@@ -1,5 +1,5 @@
 // Command githubbackup is the service behind the Synology package "GitHub
-// Backup": it serves the configuration interface and runs the nightly backup.
+// Backup": it serves the configuration interface and runs the scheduled backup.
 package main
 
 import (

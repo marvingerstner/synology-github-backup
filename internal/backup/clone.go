@@ -26,7 +26,7 @@ var gitCandidates = []string{
 }
 
 // cloneTimeout bounds a single repository clone so one wedged transfer cannot
-// stall the whole nightly run.
+// stall the whole run.
 const cloneTimeout = 2 * time.Hour
 
 // Cloner produces a bare mirror clone of a repository.
@@ -121,9 +121,18 @@ func (c *Cloner) mirrorWithGoGit(ctx context.Context, fullName, token, dst strin
 	case ctx.Err() == context.DeadlineExceeded:
 		return fmt.Errorf("clone timed out after %s", cloneTimeout)
 	case err == transport.ErrEmptyRemoteRepository:
-		// An empty repository is a valid state, not a failure. Leave the
-		// initialised bare repo in place so the archive documents it.
-		c.log.Warnf("%s is empty, archiving the bare repository as is", fullName)
+		// A repository with no commits yet is a valid state, not a failure.
+		// go-git deletes the destination again when it finds the remote
+		// empty, so the bare repository the archive step expects has to be
+		// created here; the archive then documents the repository as empty
+		// rather than the run reporting it as broken.
+		c.log.Infof("%s has no commits yet, archiving it as an empty repository", fullName)
+		if err := os.RemoveAll(dst); err != nil {
+			return fmt.Errorf("clean up after empty clone: %w", err)
+		}
+		if _, err := gogit.PlainInit(dst, true); err != nil {
+			return fmt.Errorf("prepare empty repository: %w", err)
+		}
 		return nil
 	case err == transport.ErrAuthenticationRequired || err == transport.ErrAuthorizationFailed:
 		return fmt.Errorf("GitHub rejected the token for %s - check that it grants access to this repository", fullName)

@@ -13,7 +13,7 @@ import (
 // historyLimit caps how many past runs are kept in state.json.
 const historyLimit = 30
 
-// State is what survives a restart: enough to know whether tonight's run has
+// State is what survives a restart: enough to know whether today's run has
 // already happened, plus the recent history shown in the UI.
 type State struct {
 	// LastRunDate is the local calendar day of the last completed scheduled

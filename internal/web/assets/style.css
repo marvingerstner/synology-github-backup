@@ -327,7 +327,9 @@ th { color: var(--muted); font-weight: 600; font-size: .78rem; text-transform: u
 td.num, th.num { text-align: right; }
 .state-ok { color: var(--ok); font-weight: 600; }
 .state-fail { color: var(--error); font-weight: 600; }
+.state-empty { color: var(--warn); font-weight: 600; }
 .error-row td { color: var(--error); font-size: .82rem; border-bottom: 0; padding-top: 0; }
+.note-row td { color: var(--muted); font-size: .82rem; border-bottom: 0; padding-top: 0; }
 
 /* --- log ------------------------------------------------------------ */
 

@@ -250,7 +250,9 @@ function summarise(run) {
   if (run.failed > 0) {
     return t('overview.resultFailed', { failed: run.failed, total: run.repos ? run.repos.length : 0 });
   }
-  return t('overview.resultOk', { n: run.succeeded });
+  const text = t('overview.resultOk', { n: run.succeeded });
+  const gone = (run.vanished || []).length;
+  return gone ? `${text} · ${t('overview.resultVanished', { n: gone })}` : text;
 }
 
 function renderLastResult(run) {
@@ -267,6 +269,13 @@ function renderLastResult(run) {
 
   // A run that aborted before touching a repository has nothing to tabulate;
   // showing a bare header row just looks broken.
+  const gone = run.vanished || [];
+  const notice = $('last-result-vanished');
+  notice.hidden = gone.length === 0;
+  if (gone.length) {
+    setNotice(notice, 'warn', t('overview.vanished', { names: gone.join(', ') }));
+  }
+
   const repos = run.repos || [];
   $('last-result-table').replaceChildren(...(repos.length ? repoResultRows(repos) : []));
 }
@@ -285,9 +294,12 @@ function repoResultRows(repos) {
   const rows = [head];
   for (const r of repos) {
     const tr = document.createElement('tr');
+    const [label, cls] = r.ok
+      ? (r.empty ? [t('status.empty'), 'state-empty'] : [t('status.ok'), 'state-ok'])
+      : [t('status.failed'), 'state-fail'];
     tr.append(
       cell(r.full_name),
-      cell(r.ok ? t('status.ok') : t('status.failed'), r.ok ? 'state-ok' : 'state-fail'),
+      cell(label, cls),
       cell(r.ok ? humanBytes(r.bytes) : '-', 'num'),
       cell(r.ok ? `${r.branches} / ${r.tags}` : '-', 'num'),
       cell(formatDuration(r.seconds), 'num'),
@@ -301,6 +313,13 @@ function repoResultRows(repos) {
       td.colSpan = 5;
       errRow.append(td);
       rows.push(errRow);
+    } else if (r.ok && r.empty) {
+      const noteRow = document.createElement('tr');
+      noteRow.className = 'note-row';
+      const td = cell(t('status.emptyNote'));
+      td.colSpan = 5;
+      noteRow.append(td);
+      rows.push(noteRow);
     }
   }
   return rows;
@@ -333,6 +352,12 @@ async function loadRepositories() {
   state.repos = data.repositories || [];
   state.selected = new Set(state.repos.filter((r) => r.selected).map((r) => r.full_name));
   for (const name of data.missing || []) state.selected.add(name);
+  $('cfg-auto-include').checked = Boolean(data.auto_include);
+
+  const adopted = data.auto_added || [];
+  if (adopted.length > 0) {
+    toast(t('repos.autoAdded', { names: adopted.join(', ') }), 'ok');
+  }
 
   $('repos-account').textContent = t('repos.account', { login: data.account });
 
@@ -418,12 +443,15 @@ async function loadConfig() {
 
   $('cfg-token').value = '';
   $('token-hint').textContent = cfg.token_set ? t('settings.tokenStored') : t('settings.tokenHelp');
+  $('cfg-web-url').value = cfg.web_url;
+  $('cfg-auto-include').checked = cfg.auto_include;
   $('cfg-directory').value = cfg.directory;
   $('cfg-retention').value = cfg.retention_days;
   $('cfg-schedule-on').checked = cfg.schedule_enabled;
   $('cfg-time').value = cfg.schedule_time;
   $('cfg-timezone').value = cfg.timezone;
   $('cfg-mail-mode').value = cfg.mail_mode;
+  $('cfg-mail-language').value = cfg.mail_language || '';
   $('cfg-smtp-host').value = cfg.smtp_host;
   $('cfg-smtp-port').value = cfg.smtp_port;
   $('cfg-smtp-tls').value = cfg.smtp_tls;
@@ -442,12 +470,14 @@ async function loadConfig() {
 async function saveSettings() {
   const payload = {
     language: $('language-switch').value,
+    web_url: $('cfg-web-url').value.trim(),
     directory: $('cfg-directory').value.trim(),
     retention_days: Number($('cfg-retention').value),
     schedule_enabled: $('cfg-schedule-on').checked,
     schedule_time: $('cfg-time').value,
     timezone: $('cfg-timezone').value.trim(),
     mail_mode: $('cfg-mail-mode').value,
+    mail_language: $('cfg-mail-language').value,
     smtp_host: $('cfg-smtp-host').value.trim(),
     smtp_port: Number($('cfg-smtp-port').value),
     smtp_tls: $('cfg-smtp-tls').value,
@@ -542,7 +572,7 @@ async function loadHistory() {
 }
 
 function historyEntry(run) {
-  const ok = !run.error && run.failed === 0;
+  const ok = !run.error && run.failed === 0 && (run.vanished || []).length === 0;
   const details = document.createElement('details');
   details.className = 'history-entry';
   details.dataset.ok = String(ok);
@@ -670,6 +700,21 @@ function wire() {
 
   $('btn-cancel').addEventListener('click', async () => {
     try { await api('POST', 'api/run/cancel', {}); } catch (err) { toast(err.message, 'error'); }
+  });
+
+  $('cfg-auto-include').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    try {
+      await api('PUT', 'api/config', { auto_include: on });
+      toast(t(on ? 'repos.autoIncludeOn' : 'repos.autoIncludeOff'), 'ok');
+    } catch (err) {
+      e.target.checked = !on;
+      toast(err.message, 'error');
+    }
+  });
+
+  $('btn-web-url-current').addEventListener('click', () => {
+    $('cfg-web-url').value = location.origin;
   });
 
   $('btn-repos-reload').addEventListener('click', loadRepositories);

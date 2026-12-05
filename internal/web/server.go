@@ -172,6 +172,9 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusForbidden, "invalid CSRF token")
 			return
 		}
+		// A signed-in request is the one trustworthy source for the address
+		// this interface is reached at.
+		s.rememberOrigin(r)
 		next(w, r)
 	})
 }

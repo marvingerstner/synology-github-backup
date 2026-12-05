@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -409,5 +411,211 @@ func TestTranslationFilesDefineTheSameKeys(t *testing.T) {
 	}
 	if len(de) == 0 {
 		t.Fatal("de.json is empty")
+	}
+}
+
+// doAsHost sends a request that claims to have arrived under another name, the
+// way a browser on the LAN reaching the NAS by host name does.
+func (h *harness) doAsHost(method, path, host string) *http.Response {
+	h.t.Helper()
+	req, err := http.NewRequest(method, h.server.URL+path, nil)
+	if err != nil {
+		h.t.Fatalf("build request: %v", err)
+	}
+	req.Host = host
+	if h.csrf != "" {
+		req.Header.Set(csrfHeader, h.csrf)
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
+func TestInterfaceAddressIsTakenFromTheBrowser(t *testing.T) {
+	h := newHarness(t)
+	h.setUp("testpassword")
+
+	if got := h.cfg.Get().WebURL; got != "" {
+		t.Fatalf("address is %q before any usable request, want empty", got)
+	}
+
+	h.doAsHost(http.MethodGet, "/api/status", "diskstation:8477")
+	if got := h.cfg.Get().WebURL; got != "http://diskstation:8477" {
+		t.Fatalf("address is %q, want the address the browser used", got)
+	}
+
+	// Once recorded it stands: a later request under a different name must not
+	// overwrite what the user may have corrected by hand.
+	h.doAsHost(http.MethodGet, "/api/status", "other-nas:8477")
+	if got := h.cfg.Get().WebURL; got != "http://diskstation:8477" {
+		t.Errorf("address changed to %q behind the user's back", got)
+	}
+}
+
+func TestInterfaceAddressIsEditableAndClearable(t *testing.T) {
+	h := newHarness(t)
+	h.setUp("testpassword")
+
+	resp, body := h.do(http.MethodPut, "/api/config", `{"web_url":"https://nas.example.com/"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT returned %d: %s", resp.StatusCode, body)
+	}
+	if got := h.cfg.Get().WebURL; got != "https://nas.example.com" {
+		t.Errorf("stored %q, want the address without its trailing slash", got)
+	}
+
+	resp, body = h.do(http.MethodPut, "/api/config", `{"web_url":"not a url at all"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an unusable address was accepted: %d %s", resp.StatusCode, body)
+	}
+
+	// Saving it empty asks for a fresh detection.
+	if resp, body := h.do(http.MethodPut, "/api/config", `{"web_url":""}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("clearing the address returned %d: %s", resp.StatusCode, body)
+	}
+	h.doAsHost(http.MethodGet, "/api/status", "diskstation:8477")
+	if got := h.cfg.Get().WebURL; got != "http://diskstation:8477" {
+		t.Errorf("address is %q after being cleared, want a fresh detection", got)
+	}
+}
+
+func TestAutomaticInclusionIsSavedAndReported(t *testing.T) {
+	h := newHarness(t)
+	h.setUp("testpassword")
+
+	resp, body := h.do(http.MethodPut, "/api/config", `{"auto_include":true}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT returned %d: %s", resp.StatusCode, body)
+	}
+	if !h.cfg.Get().GitHub.AutoInclude {
+		t.Error("the setting was not stored")
+	}
+
+	_, body = h.do(http.MethodGet, "/api/config", "")
+	var view struct {
+		AutoInclude bool `json:"auto_include"`
+	}
+	if err := json.Unmarshal([]byte(body), &view); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if !view.AutoInclude {
+		t.Errorf("the interface is not told about the setting: %s", body)
+	}
+}
+
+func TestRequestOriginRejectsWhatWouldBeADeadLink(t *testing.T) {
+	cases := map[string]string{
+		"diskstation:8477":  "http://diskstation:8477",
+		"nas.example.com":   "http://nas.example.com",
+		"192.168.1.20:8477": "http://192.168.1.20:8477",
+		"localhost:8477":    "",
+		"127.0.0.1:8477":    "",
+		"[::1]:8477":        "",
+		"evil host":         "",
+		"nas/../../etc":     "",
+		"":                  "",
+	}
+	for host, want := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		r.Host = host
+		if got := requestOrigin(r); got != want {
+			t.Errorf("host %q: got %q, want %q", host, got, want)
+		}
+	}
+}
+
+func TestRequestOriginFollowsAReverseProxy(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	r.Host = "diskstation:8477"
+	r.Header.Set("X-Forwarded-Host", "github-backup.example.com")
+	r.Header.Set("X-Forwarded-Proto", "https")
+
+	if got, want := requestOrigin(r), "https://github-backup.example.com"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// withLocalAddr fakes the server side of the connection, which is where the
+// NAS's own address on the browser's network comes from.
+func withLocalAddr(r *http.Request, addr string) *http.Request {
+	resolved, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		panic(err)
+	}
+	return r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, resolved))
+}
+
+func TestLinkAddressPrefersTheIPOverTheName(t *testing.T) {
+	// A report is read on a phone that may not resolve the name the browser
+	// used, so the link carries the address the connection arrived on.
+	r := withLocalAddr(httptest.NewRequest(http.MethodGet, "/api/status", nil), "192.168.1.20:8477")
+	r.Host = "diskstation:8477"
+
+	if got, want := requestOrigin(r), "http://192.168.1.20:8477"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLinkAddressKeepsAnIPTheBrowserAlreadyUsed(t *testing.T) {
+	r := withLocalAddr(httptest.NewRequest(http.MethodGet, "/api/status", nil), "192.168.1.20:8477")
+	r.Host = "10.0.0.5:5001"
+
+	if got, want := requestOrigin(r), "http://10.0.0.5:5001"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLinkAddressKeepsTheNameBehindAReverseProxy(t *testing.T) {
+	// There the IP is the proxy's and would not be reachable at all.
+	r := withLocalAddr(httptest.NewRequest(http.MethodGet, "/api/status", nil), "192.168.1.20:8477")
+	r.Host = "diskstation:8477"
+	r.Header.Set("X-Forwarded-Host", "backup.example.com")
+	r.Header.Set("X-Forwarded-Proto", "https")
+
+	if got, want := requestOrigin(r), "https://backup.example.com"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestLinkAddressKeepsTheNameWhenThereIsNoUsableIP(t *testing.T) {
+	// A loopback connection says nothing about how the NAS is reached.
+	r := withLocalAddr(httptest.NewRequest(http.MethodGet, "/api/status", nil), "127.0.0.1:8477")
+	r.Host = "diskstation:8477"
+
+	if got, want := requestOrigin(r), "http://diskstation:8477"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestReportLanguageIsChosenSeparately(t *testing.T) {
+	h := newHarness(t)
+	h.setUp("testpassword")
+
+	// The interface was set up in German; the report is wanted in English.
+	resp, body := h.do(http.MethodPut, "/api/config", `{"mail_language":"en"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT returned %d: %s", resp.StatusCode, body)
+	}
+	cfg := h.cfg.Get()
+	if cfg.Language != "de" {
+		t.Fatalf("interface language is %q, want it untouched", cfg.Language)
+	}
+	if got := cfg.MailLanguage(); got != "en" {
+		t.Errorf("report language is %q, want en", got)
+	}
+
+	// Cleared, the report follows the interface again.
+	if resp, body := h.do(http.MethodPut, "/api/config", `{"mail_language":""}`); resp.StatusCode != http.StatusOK {
+		t.Fatalf("clearing returned %d: %s", resp.StatusCode, body)
+	}
+	if got := h.cfg.Get().MailLanguage(); got != "de" {
+		t.Errorf("report language is %q, want it to follow the interface", got)
+	}
+
+	if resp, _ := h.do(http.MethodPut, "/api/config", `{"mail_language":"fr"}`); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("an unsupported report language was accepted: %d", resp.StatusCode)
 	}
 }
