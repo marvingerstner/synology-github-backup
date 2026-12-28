@@ -26,6 +26,9 @@ function t(key, params) {
   return text;
 }
 
+// Maps each available language to the locale used to format its dates.
+const LOCALES = { de: 'de-DE', en: 'en-GB', fr: 'fr-FR' };
+
 async function loadLanguage(lang) {
   const res = await fetch(`i18n/${lang}.json`, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`cannot load language ${lang}`);
@@ -108,7 +111,7 @@ function formatDateTime(value) {
   if (!value) return '-';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return '-';
-  return d.toLocaleString(state.lang === 'de' ? 'de-DE' : 'en-GB', {
+  return d.toLocaleString(LOCALES[state.lang], {
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit',
   });
@@ -162,7 +165,7 @@ async function boot() {
     return;
   }
 
-  await loadLanguage(session.language === 'en' ? 'en' : 'de');
+  await loadLanguage(Object.hasOwn(LOCALES, session.language) ? session.language : 'de');
   $('setup-language').value = state.lang;
   $('language-switch').value = state.lang;
 

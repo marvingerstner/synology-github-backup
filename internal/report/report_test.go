@@ -1,6 +1,7 @@
 package report
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestSubjectReflectsTheOutcome(t *testing.T) {
 }
 
 func TestBothBodiesListEveryRepository(t *testing.T) {
-	for _, lang := range []string{"de", "en"} {
+	for _, lang := range config.Languages {
 		_, plain, htmlBody := Compose(lang, failedRun(), "")
 		for _, name := range []string{"octocat/one", "octocat/two", "octocat/three"} {
 			if !strings.Contains(plain, name) {
@@ -98,8 +99,28 @@ func TestHTMLBodyEscapesRepositoryContent(t *testing.T) {
 	}
 }
 
+func TestEveryLanguageHasACompleteReport(t *testing.T) {
+	for _, lang := range config.Languages {
+		entry, ok := catalogue[lang]
+		if !ok {
+			t.Errorf("no report texts for %q", lang)
+			continue
+		}
+		for fields, i := reflect.ValueOf(entry), 0; i < fields.NumField(); i++ {
+			if fields.Field(i).String() == "" {
+				t.Errorf("%s report text %q is empty", lang, fields.Type().Field(i).Name)
+			}
+		}
+		for code := range errorCatalogue["en"] {
+			if errorCatalogue[lang][code] == "" {
+				t.Errorf("%s report has no sentence for error code %q", lang, code)
+			}
+		}
+	}
+}
+
 func TestUnknownLanguageFallsBackToEnglish(t *testing.T) {
-	subject, _, _ := Compose("fr", successfulRun(), "")
+	subject, _, _ := Compose("xx", successfulRun(), "")
 	if !strings.Contains(subject, "backed up") {
 		t.Errorf("got %q, want the English fallback", subject)
 	}
@@ -292,7 +313,7 @@ func TestAdoptedRepositoriesAreNamedInTheReport(t *testing.T) {
 	run := successfulRun()
 	run.AutoAdded = []string{"octocat/three"}
 
-	for _, lang := range []string{"de", "en"} {
+	for _, lang := range config.Languages {
 		_, plain, htmlBody := Compose(lang, run, "")
 		if !strings.Contains(plain, "octocat/three") {
 			t.Errorf("%s plain body does not name the adopted repository", lang)
@@ -398,9 +419,9 @@ func TestAnEmptyRepositoryIsNamedAsEmptyNotAsPlainOK(t *testing.T) {
 	run.Repos[1].Empty = true
 	run.Repos[1].Branches, run.Repos[1].Tags = 0, 0
 
-	for _, lang := range []string{"de", "en"} {
+	for _, lang := range config.Languages {
 		_, plain, htmlBody := Compose(lang, run, "")
-		word := map[string]string{"de": "Leer", "en": "Empty"}[lang]
+		word := map[string]string{"de": "Leer", "en": "Empty", "fr": "Vide"}[lang]
 		for name, body := range map[string]string{"plain": plain, "html": htmlBody} {
 			if !strings.Contains(body, word) {
 				t.Errorf("%s %s body never says the repository is empty:\n%s", lang, name, body)
@@ -410,7 +431,8 @@ func TestAnEmptyRepositoryIsNamedAsEmptyNotAsPlainOK(t *testing.T) {
 			}
 		}
 		// It is not a failure and must not be dressed up as one.
-		if strings.Contains(plain, "[Fehler] octocat/two") || strings.Contains(plain, "[Failed] octocat/two") {
+		if strings.Contains(plain, "[Fehler] octocat/two") || strings.Contains(plain, "[Failed] octocat/two") ||
+			strings.Contains(plain, "[Échec] octocat/two") {
 			t.Errorf("%s: the empty repository was reported as a failure:\n%s", lang, plain)
 		}
 	}

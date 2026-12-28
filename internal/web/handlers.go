@@ -69,7 +69,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := s.cfg.Update(func(c *config.Config) {
 		c.PasswordHash, c.PasswordSalt = hash, salt
-		if body.Language == "de" || body.Language == "en" {
+		if config.SupportedLanguage(body.Language) {
 			c.Language = body.Language
 		}
 	}); err != nil {
