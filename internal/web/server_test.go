@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -257,7 +259,7 @@ func TestInvalidSettingsAreRejected(t *testing.T) {
 		`{"schedule_time":"25:00"}`,
 		`{"retention_days":0}`,
 		`{"directory":"relative/path"}`,
-		`{"language":"fr"}`,
+		`{"language":"xx"}`,
 	} {
 		resp, _ := h.do(http.MethodPut, "/api/config", body)
 		if resp.StatusCode != http.StatusBadRequest {
@@ -354,7 +356,7 @@ func TestTimezoneRoundTripAndValidation(t *testing.T) {
 }
 
 // The interface translates backend error codes by key. If a code is added on
-// the Go side without a matching entry in both language files, the user sees
+// the Go side without a matching entry in every language file, the user sees
 // the untranslated English detail instead - this catches that drift.
 func TestEveryErrorCodeHasATranslation(t *testing.T) {
 	codes := []string{
@@ -365,7 +367,7 @@ func TestEveryErrorCodeHasATranslation(t *testing.T) {
 		backup.CodeArchiveFailed, backup.CodeCancelled,
 	}
 
-	for _, lang := range []string{"de", "en"} {
+	for _, lang := range config.Languages {
 		raw, err := assetsFS.ReadFile("assets/i18n/" + lang + ".json")
 		if err != nil {
 			t.Fatalf("read %s translations: %v", lang, err)
@@ -382,7 +384,7 @@ func TestEveryErrorCodeHasATranslation(t *testing.T) {
 	}
 }
 
-// Both language files must define exactly the same keys, or switching language
+// All language files must define exactly the same keys, or switching language
 // blanks out parts of the interface.
 func TestTranslationFilesDefineTheSameKeys(t *testing.T) {
 	load := func(lang string) map[string]string {
@@ -398,19 +400,31 @@ func TestTranslationFilesDefineTheSameKeys(t *testing.T) {
 		return m
 	}
 
-	de, en := load("de"), load("en")
-	for key := range de {
-		if _, ok := en[key]; !ok {
-			t.Errorf("key %q exists in de.json but not in en.json", key)
-		}
+	en := load("en")
+	if len(en) == 0 {
+		t.Fatal("en.json is empty")
 	}
-	for key := range en {
-		if _, ok := de[key]; !ok {
-			t.Errorf("key %q exists in en.json but not in de.json", key)
-		}
+	placeholder := regexp.MustCompile(`\{\w+\}`)
+	placeholders := func(text string) []string {
+		found := placeholder.FindAllString(text, -1)
+		slices.Sort(found)
+		return slices.Compact(found)
 	}
-	if len(de) == 0 {
-		t.Fatal("de.json is empty")
+	for _, lang := range config.Languages {
+		translated := load(lang)
+		for key, text := range en {
+			got, ok := translated[key]
+			if !ok {
+				t.Errorf("key %q exists in en.json but not in %s.json", key, lang)
+			} else if !slices.Equal(placeholders(got), placeholders(text)) {
+				t.Errorf("%s.json: placeholders of %q differ from en.json", lang, key)
+			}
+		}
+		for key := range translated {
+			if _, ok := en[key]; !ok {
+				t.Errorf("key %q exists in %s.json but not in en.json", key, lang)
+			}
+		}
 	}
 }
 
@@ -615,7 +629,7 @@ func TestReportLanguageIsChosenSeparately(t *testing.T) {
 		t.Errorf("report language is %q, want it to follow the interface", got)
 	}
 
-	if resp, _ := h.do(http.MethodPut, "/api/config", `{"mail_language":"fr"}`); resp.StatusCode != http.StatusBadRequest {
+	if resp, _ := h.do(http.MethodPut, "/api/config", `{"mail_language":"xx"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("an unsupported report language was accepted: %d", resp.StatusCode)
 	}
 }

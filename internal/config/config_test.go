@@ -102,7 +102,7 @@ func TestPasswordHashing(t *testing.T) {
 
 func TestValidateRejectsBadInput(t *testing.T) {
 	cases := map[string]func(*Config){
-		"unknown language":    func(c *Config) { c.Language = "fr" },
+		"unknown language":    func(c *Config) { c.Language = "xx" },
 		"malformed time":      func(c *Config) { c.Schedule.Time = "25:00" },
 		"time without colon":  func(c *Config) { c.Schedule.Time = "0300" },
 		"zero retention":      func(c *Config) { c.Backup.RetentionDays = 0 },

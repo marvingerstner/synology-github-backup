@@ -116,6 +116,42 @@ func (m manifest) render() string {
 		return b.String()
 	}
 
+	if m.Language == "fr" {
+		head := m.Stats.Head
+		if empty {
+			head = "(aucun commit pour le moment)"
+		}
+		fmt.Fprintf(&b, "Sauvegarde GitHub\n=================\n\n")
+		fmt.Fprintf(&b, "Dépôt :              %s\n", m.FullName)
+		fmt.Fprintf(&b, "URL :                %s\n", m.HTMLURL)
+		fmt.Fprintf(&b, "Branche par défaut : %s\n", m.Branch)
+		fmt.Fprintf(&b, "Sauvegardé le :      %s\n", m.CreatedAt.Format("02/01/2006 15:04:05 MST"))
+		fmt.Fprintf(&b, "Branches :           %d\n", m.Stats.Branches)
+		fmt.Fprintf(&b, "Tags :               %d\n", m.Stats.Tags)
+		fmt.Fprintf(&b, "HEAD :               %s\n\n", head)
+
+		fmt.Fprintf(&b, "Contenu de cette archive\n------------------------\n\n")
+		if empty {
+			fmt.Fprintf(&b, "Ce dépôt était vide au moment de la sauvegarde : il ne\n")
+			fmt.Fprintf(&b, "contenait aucun commit. Seul le dépôt vide lui-même est\n")
+			fmt.Fprintf(&b, "enregistré ici ; ce n'est pas une erreur.\n\n")
+		} else {
+			fmt.Fprintf(&b, "Chaque branche possède un dossier contenant ses fichiers,\n")
+			fmt.Fprintf(&b, "prêts à être ouverts, copiés ou envoyés de nouveau, sans\n")
+			fmt.Fprintf(&b, "avoir besoin de git.\n\n")
+		}
+		m.renderBranchList(&b, "fichier", "fichiers", "ignorée")
+		fmt.Fprintf(&b, "\n  %-28s historique complet (tous les commits et tags)\n\n", gitDir+"/")
+
+		fmt.Fprintf(&b, "Restauration\n------------\n\n")
+		fmt.Fprintf(&b, "Uniquement les fichiers :\n")
+		fmt.Fprintf(&b, "  Extrayez le dossier de la branche voulue et utilisez son\n")
+		fmt.Fprintf(&b, "  contenu, par exemple par glisser-déposer dans un navigateur.\n\n")
+		fmt.Fprintf(&b, "Le dépôt entier avec son historique :\n")
+		fmt.Fprintf(&b, "  git clone %s %s\n", gitDir, m.repoName())
+		return b.String()
+	}
+
 	head := m.Stats.Head
 	if empty {
 		head = "(no commits yet)"

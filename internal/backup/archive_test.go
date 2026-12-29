@@ -199,7 +199,7 @@ func TestRoundTripWithGoGit(t *testing.T) {
 }
 
 func TestManifestMentionsRestoreCommand(t *testing.T) {
-	for _, lang := range []string{"de", "en"} {
+	for _, lang := range []string{"de", "en", "fr"} {
 		text := manifest{
 			FullName: "octocat/hello-world", Branch: "main",
 			CreatedAt: time.Now(), Language: lang,

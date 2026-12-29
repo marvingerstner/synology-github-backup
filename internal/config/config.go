@@ -10,12 +10,19 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// Languages lists the codes the interface and the report are available in.
+var Languages = []string{"de", "en", "fr"}
+
+// SupportedLanguage reports whether a translation exists for the code.
+func SupportedLanguage(code string) bool { return slices.Contains(Languages, code) }
 
 // MailMode decides when a report is sent.
 type MailMode string
@@ -360,8 +367,8 @@ var timeOfDay = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 // Validate checks the fields that would otherwise fail much later, at backup
 // time or when a mail is sent.
 func Validate(cfg Config) error {
-	if cfg.Language != "de" && cfg.Language != "en" {
-		return fmt.Errorf("language must be \"de\" or \"en\", got %q", cfg.Language)
+	if !SupportedLanguage(cfg.Language) {
+		return fmt.Errorf("language must be one of %q, got %q", Languages, cfg.Language)
 	}
 	if err := validateWebURL(cfg.WebURL); err != nil {
 		return err
@@ -385,10 +392,8 @@ func Validate(cfg Config) error {
 	default:
 		return fmt.Errorf("unknown mail mode %q", cfg.SMTP.Mode)
 	}
-	switch cfg.SMTP.Language {
-	case "", "de", "en":
-	default:
-		return fmt.Errorf("report language must be empty, \"de\" or \"en\", got %q", cfg.SMTP.Language)
+	if cfg.SMTP.Language != "" && !SupportedLanguage(cfg.SMTP.Language) {
+		return fmt.Errorf("report language must be empty or one of %q, got %q", Languages, cfg.SMTP.Language)
 	}
 	if cfg.SMTP.Mode != MailNever && cfg.SMTP.Host != "" {
 		switch cfg.SMTP.TLS {

@@ -9,7 +9,7 @@ files** — ready to open, copy or upload again, with no git involved. Next to
 them sits the **complete mirror** with every commit and tag, for when you need
 the full repository back.
 
-The interface speaks English and German, switchable at any time.
+The interface speaks English, German and French, switchable at any time.
 
 ![Overview](docs/screenshots/overview.png)
 

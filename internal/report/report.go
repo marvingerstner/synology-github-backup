@@ -176,6 +176,44 @@ var catalogue = map[string]texts{
 		tags:            "tags",
 		timeFormat:      "2006-01-02 15:04:05",
 	},
+	"fr": {
+		subjectOK:       "GitHub Backup - dépôts sauvegardés\u00a0: %d",
+		subjectPartial:  "GitHub Backup - dépôts en échec\u00a0: %d sur %d",
+		subjectAborted:  "GitHub Backup - sauvegarde interrompue",
+		subjectVanished: "GitHub Backup - dépôts sauvegardés\u00a0: %d, disparus\u00a0: %d",
+		heading:         "GitHub Backup",
+		started:         "Début",
+		duration:        "Durée",
+		trigger:         "Déclenchement",
+		triggerAuto:     "planifié",
+		triggerManual:   "manuel",
+		succeeded:       "Réussites",
+		failed:          "Échecs",
+		size:            "Données écrites",
+		removed:         "Archives supprimées",
+		abortedIntro:    "La sauvegarde a été interrompue avant le traitement du moindre dépôt\u00a0:",
+		autoAdded:       "Nouveaux dépôts",
+		openLink:        "Ouvrir GitHub Backup sur votre Synology",
+		badgeAborted:    "Interrompue",
+		badgeNotice:     "Avis",
+		vanishedHeading: "Dépôts disparus",
+		vanishedIntro:   "Ces dépôts n’existent plus dans votre compte GitHub. Ils ont été retirés de la sélection et ne seront plus sauvegardés à partir de la prochaine exécution. Les archives déjà enregistrées restent intactes.",
+		tableRepo:       "Dépôt",
+		tableStatus:     "État",
+		tableSize:       "Taille",
+		tableRefs:       "Refs",
+		tableTime:       "Durée",
+		statusOK:        "OK",
+		statusFail:      "Échec",
+		statusEmpty:     "Vide",
+		emptyLabel:      "Dépôts vides",
+		emptyNote:       "Ces dépôts ne contiennent encore aucun commit. Ils ont été sauvegardés sous forme d’archive vide\u00a0: ce n’est pas une erreur.",
+		detailsHeading:  "Résultats par dépôt",
+		footer:          "Envoyé par GitHub Backup sur votre Synology.",
+		branches:        "branches",
+		tags:            "tags",
+		timeFormat:      "02/01/2006 15:04:05 MST",
+	},
 }
 
 // errorCatalogue translates the backup package's error codes. It mirrors the
@@ -208,6 +246,20 @@ var errorCatalogue = map[string]map[string]string{
 		backup.CodeCloneFailed:       "The repository could not be cloned.",
 		backup.CodeArchiveFailed:     "The ZIP archive could not be written.",
 		backup.CodeCancelled:         "The run was cancelled.",
+	},
+	"fr": {
+		backup.CodeNoToken:           "Aucun jeton GitHub n’est configuré.",
+		backup.CodeNoDirectory:       "Aucun dossier de destination n’est configuré.",
+		backup.CodeNoSelection:       "Aucun dépôt n’est sélectionné.",
+		backup.CodeDirNotWritable:    "Impossible d’écrire dans le dossier de destination.",
+		backup.CodeGitHubAuth:        "GitHub a refusé le jeton. Il est invalide ou a été révoqué.",
+		backup.CodeGitHubForbidden:   "GitHub a rejeté la requête. Il manque une autorisation au jeton, ou la limite de requêtes est atteinte.",
+		backup.CodeGitHubNotFound:    "GitHub ne connaît pas cette ressource, ou le jeton ne permet pas de la voir.",
+		backup.CodeGitHubUnreachable: "GitHub est injoignable.",
+		backup.CodeRepoNotVisible:    "Ce dépôt n’est plus visible avec ce jeton.",
+		backup.CodeCloneFailed:       "Le dépôt n’a pas pu être cloné.",
+		backup.CodeArchiveFailed:     "L’archive ZIP n’a pas pu être écrite.",
+		backup.CodeCancelled:         "La sauvegarde a été annulée.",
 	},
 }
 
@@ -314,7 +366,7 @@ func composePlain(t texts, language string, r backup.Result, link string) string
 
 	if empty := emptyNames(r); len(empty) > 0 {
 		fmt.Fprintf(&b, "\n%s\n%s\n\n%s\n\n", t.emptyLabel,
-			strings.Repeat("-", len(t.emptyLabel)), t.emptyNote)
+			strings.Repeat("-", utf8.RuneCountInString(t.emptyLabel)), t.emptyNote)
 		for _, name := range empty {
 			fmt.Fprintf(&b, "  %s\n", name)
 		}
@@ -322,14 +374,14 @@ func composePlain(t texts, language string, r backup.Result, link string) string
 
 	if len(r.Vanished) > 0 {
 		fmt.Fprintf(&b, "\n%s\n%s\n\n%s\n\n", t.vanishedHeading,
-			strings.Repeat("-", len(t.vanishedHeading)), t.vanishedIntro)
+			strings.Repeat("-", utf8.RuneCountInString(t.vanishedHeading)), t.vanishedIntro)
 		for _, name := range r.Vanished {
 			fmt.Fprintf(&b, "  %s\n", name)
 		}
 	}
 
 	if len(r.Repos) > 0 {
-		fmt.Fprintf(&b, "\n%s\n%s\n\n", t.detailsHeading, strings.Repeat("-", len(t.detailsHeading)))
+		fmt.Fprintf(&b, "\n%s\n%s\n\n", t.detailsHeading, strings.Repeat("-", utf8.RuneCountInString(t.detailsHeading)))
 		for _, rr := range r.Repos {
 			if rr.OK {
 				label := t.statusOK
@@ -352,7 +404,7 @@ func composePlain(t texts, language string, r backup.Result, link string) string
 }
 
 // pad right-aligns to a column width counted in characters, not bytes, so
-// labels containing umlauts line up like the rest.
+// labels containing umlauts or accents line up like the rest.
 func pad(s string, width int) string {
 	if n := utf8.RuneCountInString(s); n < width {
 		return s + strings.Repeat(" ", width-n)
