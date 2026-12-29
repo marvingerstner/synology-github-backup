@@ -29,6 +29,13 @@ function t(key, params) {
 // Maps each available language to the locale used to format its dates.
 const LOCALES = { de: 'de-DE', en: 'en-GB', fr: 'fr-FR' };
 
+// The first screen has no stored choice yet, so it follows the browser.
+function browserLanguage() {
+  return navigator.languages
+    .map((tag) => tag.split('-')[0].toLowerCase())
+    .find((lang) => Object.hasOwn(LOCALES, lang)) ?? 'en';
+}
+
 async function loadLanguage(lang) {
   const res = await fetch(`i18n/${lang}.json`, { cache: 'no-cache' });
   if (!res.ok) throw new Error(`cannot load language ${lang}`);
@@ -165,7 +172,8 @@ async function boot() {
     return;
   }
 
-  await loadLanguage(Object.hasOwn(LOCALES, session.language) ? session.language : 'de');
+  const language = session.setup_required ? browserLanguage() : session.language;
+  await loadLanguage(Object.hasOwn(LOCALES, language) ? language : 'en');
   $('setup-language').value = state.lang;
   $('language-switch').value = state.lang;
 
@@ -618,6 +626,18 @@ function showView(name) {
 /* --- wiring --------------------------------------------------------- */
 
 function wire() {
+  $('setup-language').addEventListener('change', async (e) => {
+    const error = $('setup-error');
+    error.hidden = true;
+    try {
+      await loadLanguage(e.target.value);
+    } catch (err) {
+      e.target.value = state.lang;
+      error.textContent = err.message;
+      error.hidden = false;
+    }
+  });
+
   $('form-setup').addEventListener('submit', async (e) => {
     e.preventDefault();
     const error = $('setup-error');

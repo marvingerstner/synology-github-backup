@@ -16,6 +16,12 @@ every release reads the configuration file written by the one before it.
 - **French translation** of the interface, the e-mail report, the archive's
   `BACKUP_INFO.txt` and the package description.
 
+### Changed
+
+- **The first screen speaks your language.** It opens in the language of the
+  browser, or in English when no translation matches. The language selector now
+  comes first and takes effect immediately, before a password is chosen.
+
 ## [1.2.0] — 2026-12-05
 
 ### Added
